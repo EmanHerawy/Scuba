@@ -1,0 +1,114 @@
+.tank-header, .tanks {
+  --tank-ink: #091e29;
+  --tank-panel: #142935;
+  --tank-line: #8faebf;
+  --tank-mint: #66efc7;
+}
+html:has(.tanks) {
+  background: #071c29;
+  color: #fbf6eb;
+}
+body:has(.tanks) { min-height: 100vh; }
+body:has(.tanks) #root { position: relative; }
+.tank-header { padding-inline: clamp(16px, 2.25vw, 36px); gap: 28px; padding-inline-end: clamp(146px, 11vw, 180px); font-size: clamp(1.35rem, 2vw, 2rem); }
+.tank-header .mask { width: 54px; height: 25px; border-radius: 45% 45% 38% 38%; }
+.tank-header .mask::after { width: 12px; height: 9px; left: calc(50% - 6px); bottom: -3px; border: 3px solid var(--tank-mint); border-bottom: 0; border-radius: 10px 10px 0 0; background: var(--tank-ink); }
+.tank-header .mask::before { content: ''; position: absolute; right: -15px; top: -12px; width: 9px; height: 9px; border: 2px solid var(--tank-mint); border-radius: 50%; box-shadow: -5px 11px 0 -3px var(--tank-mint); }
+.tank-engine { margin-inline-start: auto; font-size: clamp(.875rem, 1.4vw, 1.4rem); font-weight: 500; }
+.tank-engine[data-connected=true]::before { content: ''; display: inline-block; width: .55em; height: .55em; margin-inline-end: .6em; border-radius: 50%; background: var(--tank-mint); }
+.tanks { max-width: 1840px; padding: 0 clamp(16px, 2.25vw, 36px) 32px; }
+.tanks .connection { margin-block-start: 16px; }
+.tank-hero { isolation: isolate; position: relative; display: grid; align-content: center; min-height: clamp(178px, 13.8vw, 220px); padding-inline: clamp(0px, 2vw, 32px); }
+.tank-hero h1 { margin: 0; font-size: clamp(3rem, 5vw, 5rem); line-height: 1.02; letter-spacing: -.035em; font-weight: 750; }
+.tank-hero p { margin: .14em 0 0; line-height: 1.22; font-size: clamp(1.05rem, 1.85vw, 1.8rem); }
+.tank-water {
+  position: absolute;
+  z-index: -1;
+  right: calc(-1 * clamp(16px, 2.25vw, 36px));
+  bottom: 0;
+  width: 47%;
+  max-width: 711px;
+  aspect-ratio: 711 / 215;
+  pointer-events: none;
+  mask-image: linear-gradient(90deg, transparent, #000 9%);
+}
+.tank-illustration, .tank-swimmer img { display: block; width: 100%; height: auto; }
+.tank-swimmer {
+  position: absolute;
+  left: 41%;
+  top: 4%;
+  width: 31%;
+  animation: tank-float 10s ease-in-out infinite alternate paused;
+}
+.tank-water[data-active=true] .tank-swimmer { animation-play-state: running; }
+.tanks[data-motion=false] .tank-swimmer { animation: none; }
+@keyframes tank-float { to { transform: translate(5px, -5px) rotate(-1deg); } }
+.tank-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.tanks .tank-controls { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 1fr) auto; gap: clamp(8px, 1.45vw, 24px); margin-block: 20px 30px; }
+.tank-controls :is(input, select, button) { background: var(--tank-panel); color: inherit; border-color: var(--tank-line); min-height: clamp(48px, 3.7vw, 60px); font-size: clamp(1rem, 1.6vw, 1.55rem); }
+.tank-controls input { width: 100%; padding-inline-start: 3em; }
+.tank-controls input::placeholder { color: var(--secondary); }
+.tank-search { position: relative; }
+.tank-search::before, .tank-search::after { content: ''; position: absolute; pointer-events: none; }
+.tank-search::before { left: 18px; top: calc(50% - 10px); width: 16px; height: 16px; border: 2px solid currentColor; border-radius: 50%; }
+.tank-search::after { left: 34px; top: calc(50% + 8px); width: 9px; height: 2px; background: currentColor; transform: rotate(45deg); }
+.tank-refresh { min-width: 3rem; }
+.tank-refresh:not(:disabled):hover { border-color: var(--tank-mint); }
+.tank-refresh:has(.tank-sr)::before { content: "⟳" / ""; display: block; font-size: 1.7em; line-height: 1; }
+.tank-table { border: 1px solid var(--tank-line); border-radius: 11px; background: #0e222e; }
+.tanks .inventory { margin: 0; display: block; }
+.tank-columns, .tanks .inventory .card { display: grid; grid-template-columns: minmax(0, 28fr) minmax(0, 21fr) minmax(0, 16fr) minmax(0, 25fr) minmax(106px, 11fr); gap: clamp(8px, 1.2vw, 20px); align-items: center; padding: 9px clamp(12px, 2vw, 32px); font-size: clamp(.95rem, 1.6vw, 1.55rem); }
+.tank-columns { background: var(--tank-panel); border-radius: 10px 10px 0 0; }
+.tanks .inventory .card { background: transparent; border: 0; border-top: 1px solid var(--tank-line); border-radius: 0; min-height: clamp(65px, 5.25vw, 84px); line-height: 1.25; }
+.tank-identity { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: clamp(10px, 1.8vw, 30px); align-items: center; }
+.tank-name { display: block; font-weight: 720; line-height: 1.15; }
+.tank-identity code { display: block; margin-top: 3px; font-size: .79em; letter-spacing: .025em; }
+.tank-cube { width: clamp(19px, 2vw, 32px); aspect-ratio: 1; color: #a3cbe0; background: currentColor; clip-path: polygon(50% 0,100% 25%,100% 75%,50% 100%,0 75%,0 25%,50% 0,50% 9%,8% 30%,8% 70%,46% 89%,46% 51%,8% 31%,8% 26%,50% 44%,92% 26%,92% 33%,54% 51%,54% 89%,92% 70%,92% 30%,50% 9%); }
+.tank-image { color: inherit; font-size: .91em; line-height: 1.22; }
+.tank-controls select { color: #fbf6eb; padding-inline: .85em; }
+.tanks .inventory button { min-width: 100%; font-size: .93em; }
+.tank-footer > span:first-child { font-weight: 650; }
+.tank-footer { font-size: clamp(.95rem, 1.35vw, 1.3rem); }
+.tank-state { text-transform: capitalize; }
+.tank-state::before { content: ''; display: inline-block; width: .68em; height: .68em; margin-inline-end: .55em; border-radius: 50%; background: #ff907e; }
+.tank-state[data-state=running]::before { background: var(--tank-mint); }
+.tanks .inventory button { justify-self: end; background: var(--tank-mint); white-space: nowrap; }
+.tanks .inventory button::after { content: " →" / ""; }
+.tank-footer { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 18px; margin-top: 24px; color: var(--secondary); }
+.tank-footer > span:first-child { margin-inline-end: auto; }
+.tank-motion {
+  position: absolute;
+  top: 10px;
+  right: clamp(16px, 2.25vw, 36px);
+  background: transparent;
+  color: #e0f3ed;
+  font-size: .875rem;
+  padding-inline: 10px;
+}
+.tank-motion[aria-pressed=true] { border-color: var(--tank-mint); }
+@media (max-width: 760px) {
+  .tank-water { width: 55%; }
+  .tank-header { gap: 15px; padding-inline-end: 143px; }
+  .tank-header .mask { width: 32px; height: 19px; }
+  .tank-engine { white-space: nowrap; }
+  .tanks .inventory button { min-width: 0; }
+  .tank-hero { min-height: 155px; }
+  .tanks .tank-controls { grid-template-columns: minmax(0, 1fr) auto; margin-block: 12px 20px; }
+  .tank-search { grid-column: 1 / -1; }
+  .tank-columns { display: none; }
+  .tanks .inventory .card { grid-template-columns: minmax(0, 1fr) auto; padding: 12px; }
+  .tanks .inventory .card:first-child { border-top: 0; }
+  .tank-identity, .tank-image { grid-column: 1 / -1; }
+  .tanks .inventory button { grid-column: 2; }
+}
+@media (max-width: 450px) {
+  .tank-header { min-height: 82px; align-items: flex-start; padding-top: 10px; }
+  .tank-header .mask { margin-top: 6px; }
+  .tank-engine { position: absolute; top: 45px; left: 16px; }
+  .tank-motion { top: 18px; }
+  .tank-hero { min-height: 150px; align-content: end; padding-bottom: 12px; }
+  .tank-water { width: 53%; bottom: 49px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tank-swimmer { animation: none; }
+}

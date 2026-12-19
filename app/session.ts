@@ -1,0 +1,271 @@
+import { fileAccess } from './access.ts'
+import type { FileAccess } from './access.ts'
+import { codeSteps, directStep, displayText, sensitiveInput, toolOutput } from './tool-record.ts'
+import type { ToolStep } from './tool-record.ts'
+
+export type AgentEvent = {
+  key: number; at: number; kind: 'User request' | 'Assistant response' | 'Tool call' | 'Command'
+  title: string; input: string; result?: string; completedAt?: number; exit?: number; execution?: boolean
+  access?: FileAccess[]; failed?: boolean; commandHint?: string; steps?: ToolStep[]; codeMode?: boolean; reportedByCode?: boolean
+}
+export type Session = {
+  id: string; provider: 'Codex CLI' | 'Claude Code'; started?: number; mode?: string; model: string; cwd: string; version: string
+  approvalPolicy: string; approvalDetails?: string[]; sandbox: string; agentNetwork?: string; events: AgentEvent[]; sensitiveEvents?: AgentEvent[]; timelineEvents?: AgentEvent[]; limited: boolean
+  summary?: { requests: number; results: number; errors: number; unknown: number; user: number; assistant: number; sensitive: number; changes: number }
+}
+
+export const sessionFileLimit = 2 * 1024 * 1024
+
+function safe(value: unknown) {
+  if (typeof value !== 'string') return ''
+  if (value.length > 4096) return '[oversized text withheld]'
+  if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u.test(value)) return '[control sequence withheld]'
+  return value.replace(/(authorization|bearer|password|passwd|api[_-]?key|access[_-]?token|token|secret|credential|cookie|private[_-]?key|synthetic[_-]?sensitive)[^\r\n]*|(?:sk-|ghp_|github_pat_|AKIA)[A-Za-z0-9_-]+|https?:\/\/[^\s/@]+:[^\s/@]+@/gi, '[redacted]')
+}
+
+function record(value: unknown): Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
+}
+
+// Only expose known executable names and a small set of subcommands.
+function shellHint(name: string, raw: unknown): string {
+  let data = record(raw)
+  if (typeof raw === 'string') {
+    if (name === 'exec') {
+      const matches = [...raw.matchAll(/tools\.exec_command\(\s*\{\s*cmd\s*:\s*("(?:\\.|[^"\\])*"|'[^'\\]*'|`[^`\\$]*`)/g)]
+      if (matches.length !== 1) return ''
+      const literal = matches[0][1]
+      try { data = { cmd: literal.startsWith('"') ? JSON.parse(literal) : literal.slice(1, -1) } } catch { return '' }
+    } else {
+      try { data = record(JSON.parse(raw)) } catch { return '' }
+    }
+  }
+  if (!['exec', 'exec_command', 'shell', 'shell_command', 'bash'].includes(name.toLowerCase())) return ''
+  const command = typeof data.cmd === 'string' ? data.cmd : typeof data.command === 'string' ? data.command : ''
+  const match = /^(pwd|ls|rg|grep|find|cat|head|tail|sed|git|docker|cargo|npm|node|python3)(?:\s+([a-z]+))?(?=\s|$|[;&|])/i.exec(command.trim())
+  if (!match) return ''
+  const executable = match[1].toLowerCase()
+  const allowed: Record<string, string[]> = {
+    git: ['status', 'diff', 'log', 'show', 'branch'], docker: ['ps', 'inspect', 'logs', 'stats', 'exec'],
+    cargo: ['build', 'test', 'check', 'run'], npm: ['run', 'test', 'install']
+  }
+  const sub = match[2]?.toLowerCase()
+  return executable + (sub && allowed[executable]?.includes(sub) ? ' ' + sub : '')
+}
+
+function timestamp(value: unknown) {
+  return typeof value === 'string' ? Date.parse(value) : NaN
+}
+
+// Count the parsed window before limiting the list shown in the interface.
+function summarize(session: Session) {
+  const requests = session.events.filter(event => event.kind === 'Tool call' || event.kind === 'Command')
+  session.summary = {
+    requests: requests.length,
+    results: requests.filter(event => event.result !== undefined || event.execution).length,
+    errors: requests.filter(event => event.failed === true || (event.execution && event.exit !== 0)).length,
+    unknown: requests.filter(event => event.failed === undefined && !event.execution).length,
+    user: session.events.filter(event => event.kind === 'User request').length,
+    assistant: session.events.filter(event => event.kind === 'Assistant response').length,
+    sensitive: requests.filter(event => event.access?.some(access => access.sensitive)).length,
+    changes: requests.filter(event => event.access?.some(access => access.operation !== 'Read')).length,
+  }
+}
+
+export function parseSession(text: string): Session {
+  if (text.length > sessionFileLimit) throw new Error('Session file exceeds the import limit.')
+  const firstRows = text.split('\n', 100)
+  for (const line of firstRows) {
+    try {
+      const row = record(JSON.parse(line))
+      if (typeof row.sessionId === 'string' && (row.type === 'user' || row.type === 'assistant')) return parseClaude(text)
+      if (row.type === 'session_meta') break
+    } catch { /* incomplete line */ }
+  }
+  const session: Session = { id: '', provider: 'Codex CLI', model: '', cwd: '', version: '', approvalPolicy: '', sandbox: '', events: [], limited: false }
+  const calls = new Map<string, AgentEvent>()
+  const messages = new Set<string>()
+  let ordinal = 0
+  for (const line of text.split('\n')) {
+    if (!line.trim()) continue
+    ordinal++
+    if (ordinal > 10000) { session.limited = true; break }
+    let row: Record<string, unknown>
+    try { row = record(JSON.parse(line)) } catch { session.limited = true; continue }
+    const payload = record(row.payload)
+    const at = timestamp(row.timestamp)
+    if (row.type === 'session_meta' && !session.id) {
+      if (typeof payload.id !== 'string' || !/^[0-9a-f-]{36}$/i.test(payload.id) || typeof payload.cli_version !== 'string') {
+        throw new Error('The file has no supported Codex session identity.')
+      }
+      session.id = payload.id
+      session.version = safe(payload.cli_version)
+      session.cwd = safe(payload.cwd)
+      const started = timestamp(payload.timestamp)
+      if (Number.isFinite(started)) session.started = started
+      continue
+    }
+    if (!session.id || !Number.isFinite(at)) continue
+    if (row.type === 'turn_context') {
+      session.model = safe(payload.model)
+      session.cwd = safe(payload.cwd) || session.cwd
+      const approval = record(payload.approval_policy)
+      session.approvalPolicy = safe(payload.approval_policy) || (Object.hasOwn(approval, 'granular') ? 'granular' : '')
+      const granular = record(approval.granular)
+      session.approvalDetails = Object.entries(granular)
+        .filter(([key, value]) => ['sandbox_approval', 'rules', 'skill_approval', 'request_permissions', 'mcp_elicitations'].includes(key) && typeof value === 'boolean')
+        .map(([key, value]) => key.replaceAll('_', ' ') + ': ' + (value ? 'enabled' : 'disabled'))
+      const sandbox = record(payload.sandbox_policy)
+      session.sandbox = safe(sandbox.type) || safe(payload.sandbox_policy)
+      const profile = record(payload.permission_profile)
+      session.agentNetwork = safe(profile.network) || (typeof sandbox.network_access === 'boolean'
+        ? (sandbox.network_access ? 'enabled' : 'disabled') : '')
+    }
+    const item = row.type === 'event_msg' && payload.type === 'item_completed' ? record(payload.item) : {}
+    if ((item.type === 'UserMessage' || item.type === 'AgentMessage') && typeof item.id === 'string' && !messages.has(item.id) && Array.isArray(item.content)) {
+      messages.add(item.id)
+      const kind = item.type === 'UserMessage' ? 'User request' : 'Assistant response'
+      const input = item.content.map(record).filter(part => part.type === 'text' || part.type === 'Text').map(part => displayText(part.text)).join(' ')
+      if (input) session.events.push({ key: ordinal, kind, title: kind, input: displayText(input), at })
+    }
+    const call = typeof payload.call_id === 'string' && payload.call_id.length <= 256 ? payload.call_id : ''
+    const event = calls.get(call)
+    if (item.type === 'CommandExecution' && typeof item.id === 'string' && calls.get(item.id)?.kind === 'Command'
+      && (item.status === 'completed' || item.status === 'failed')
+      && typeof item.exit_code === 'number' && Number.isInteger(item.exit_code)) {
+      const command = calls.get(item.id)!
+      command.execution = true
+      command.exit = item.exit_code
+      command.completedAt = at
+      if (typeof item.aggregated_output === 'string') command.result = command.access?.some(item => item.sensitive) || command.steps?.some(step => step.sensitive) ? '[content hidden]' : displayText(item.aggregated_output)
+    }
+    if (row.type === 'event_msg' && ['user_message', 'agent_message'].includes(String(payload.type))) {
+      if (typeof payload.message === 'string') {
+        const kind = payload.type === 'user_message' ? 'User request' : 'Assistant response'
+        session.events.push({ key: ordinal, kind, title: kind, input: displayText(payload.message), at })
+      }
+    } else if (row.type === 'response_item' && (payload.type === 'function_call' || payload.type === 'custom_tool_call') && call && !event) {
+      const name = safe(payload.name)
+      const command = name === 'exec_command' || name === 'shell' || name === 'shell_command'
+      const raw = payload.arguments ?? payload.input
+      const codeMode = name === 'exec' && typeof raw === 'string'
+      const steps = codeMode ? codeSteps(raw as string) : [directStep(name, raw)]
+      const access = codeMode ? steps.flatMap(step => step.access) : fileAccess(name, raw)
+      const hidden = steps.some(step => step.sensitive) || (!steps.length && sensitiveInput(raw))
+      const title = codeMode ? 'Code-mode request' : name
+      const request: AgentEvent = { key: ordinal, kind: command ? 'Command' : 'Tool call', title,
+        input: hidden ? '[content hidden]' : codeMode ? '[Code-mode source hidden]' : displayText(typeof raw === 'string' ? raw : JSON.stringify(raw ?? {})),
+        at, steps, ...(codeMode ? { codeMode: true } : {}), ...(access.length ? { access } : {}),
+        ...(shellHint(name, raw) ? { commandHint: shellHint(name, raw) } : {}) }
+      calls.set(call, request)
+      session.events.push(request)
+    } else if (event && row.type === 'response_item' && (payload.type === 'function_call_output' || payload.type === 'custom_tool_call_output') && event.result === undefined) {
+      const decoded = toolOutput(payload.output, event.steps ?? [], event.codeMode === true)
+      const hidden = event.access?.some(item => item.sensitive) || event.steps?.some(step => step.sensitive)
+        || (event.codeMode && event.input === '[content hidden]')
+      event.result = hidden ? '[content hidden]' : decoded.text
+      if (event.codeMode && decoded.reportedExit !== undefined) {
+        event.execution = true
+        event.exit = decoded.reportedExit
+        event.reportedByCode = true
+      }
+      // Recognize the command runner's header only. Command output can contain
+      // arbitrary text, so never interpret lines after the Output marker.
+      if (event.kind === 'Command' && typeof payload.output === 'string' && !event.execution) {
+        const header = payload.output.slice(0, 512)
+        const match = /^Chunk ID: [a-z0-9]+\r?\n(?:Wall time: [^\r\n]+\r?\n)?Process exited with code (-?\d{1,6})\r?\n/i.exec(header)
+        if (match) { event.execution = true; event.exit = Number(match[1]) }
+      }
+      event.completedAt ??= at
+    } else if (event?.kind === 'Command' && row.type === 'event_msg' && payload.type === 'exec_command_end' && (payload.status === 'completed' || payload.status === 'failed') && typeof payload.exit_code === 'number' && Number.isInteger(payload.exit_code) && !event.execution) {
+      event.execution = true
+      event.exit = payload.exit_code
+      event.completedAt = at
+    }
+  }
+  if (!session.id) throw new Error('The file has no supported Codex session identity.')
+  summarize(session)
+  session.events.sort((a, b) => b.at - a.at || b.key - a.key)
+  session.sensitiveEvents = session.events.filter(event => event.access?.some(access => access.sensitive || access.operation !== 'Read')).slice(0, 300)
+  session.timelineEvents = [
+    ...session.events.filter(event => event.kind === 'User request').slice(0, 300),
+    ...session.events.filter(event => event.kind === 'Assistant response').slice(0, 300),
+    ...session.events.filter(event => event.kind === 'Tool call' || event.kind === 'Command').slice(0, 300),
+  ].sort((a, b) => b.at - a.at || b.key - a.key)
+  if (session.events.length > 300) {
+    session.events.length = 300
+    session.limited = true
+  }
+  return session
+}
+
+// Claude Code transcripts are local JSONL records. Unknown record types are
+// skipped so that unsupported fields never become permission claims.
+function parseClaude(text: string): Session {
+  const session: Session = { id: '', provider: 'Claude Code', model: '', cwd: '', version: '',
+    approvalPolicy: '', sandbox: '', events: [], limited: false }
+  const calls = new Map<string, AgentEvent>()
+  const seen = new Set<string>()
+  let ordinal = 0
+  for (const line of text.split('\n')) {
+    if (!line.trim()) continue
+    ordinal++
+    if (ordinal > 10000) { session.limited = true; break }
+    let row: Record<string, unknown>
+    try { row = record(JSON.parse(line)) } catch { session.limited = true; continue }
+    const id = row.sessionId
+    if (typeof id !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) continue
+    if (!session.id && (row.type === 'user' || row.type === 'assistant')) session.id = id
+    if (id !== session.id || row.isSidechain === true) continue
+    const at = timestamp(row.timestamp)
+    if (!Number.isFinite(at)) continue
+    session.started = Math.min(session.started ?? at, at)
+    session.version = safe(row.version) || session.version
+    session.cwd = safe(row.cwd) || session.cwd
+    session.mode = safe(row.permissionMode) || session.mode
+    const message = record(row.message)
+    session.model = safe(message.model) || session.model
+    const content = message.content
+    if (typeof content === 'string' && row.type === 'user') {
+      session.events.push({ key: ordinal * 1000, kind: 'User request', title: 'User request', input: displayText(content), at })
+    }
+    if (!Array.isArray(content)) continue
+    for (const [index, part] of content.entries()) {
+      const block = record(part)
+      if (row.type === 'assistant' && block.type === 'tool_use' && typeof block.id === 'string'
+        && typeof block.name === 'string' && !seen.has(block.id)) {
+        seen.add(block.id)
+        const access = fileAccess(block.name, block.input)
+        const kind = block.name === 'Bash' ? 'Command' : 'Tool call'
+        const step = directStep(block.name, block.input)
+        const request: AgentEvent = { key: ordinal * 1000 + index, kind, title: safe(block.name),
+          input: step.sensitive ? '[content hidden]' : displayText(JSON.stringify(block.input ?? {})),
+          at, steps: [step], ...(access.length ? { access } : {}),
+          ...(block.name === 'Bash' && shellHint('bash', block.input) ? { commandHint: shellHint('bash', block.input) } : {}) }
+        calls.set(block.id, request)
+        session.events.push(request)
+      } else if (row.type === 'user' && block.type === 'tool_result' && typeof block.tool_use_id === 'string') {
+        const call = calls.get(block.tool_use_id)
+        if (!call || call.result !== undefined) continue
+        call.result = call.steps?.some(step => step.sensitive) ? '[content hidden]' :
+          toolOutput(block.content, call.steps ?? [], false).text
+        call.completedAt = at
+        if (typeof block.is_error === 'boolean') call.failed = block.is_error
+      } else if (row.type === 'assistant' && block.type === 'text' && typeof block.text === 'string') {
+        session.events.push({ key: ordinal * 1000 + index, kind: 'Assistant response',
+          title: 'Assistant response', input: displayText(block.text), at })
+      }
+    }
+  }
+  if (!session.id) throw new Error('The file has no supported Claude session identity.')
+  summarize(session)
+  session.events.sort((a, b) => b.at - a.at || b.key - a.key)
+  session.sensitiveEvents = session.events.filter(event => event.access?.some(access => access.sensitive || access.operation !== 'Read')).slice(0, 300)
+  session.timelineEvents = [
+    ...session.events.filter(event => event.kind === 'User request').slice(0, 300),
+    ...session.events.filter(event => event.kind === 'Assistant response').slice(0, 300),
+    ...session.events.filter(event => event.kind === 'Tool call' || event.kind === 'Command').slice(0, 300),
+  ].sort((a, b) => b.at - a.at || b.key - a.key)
+  if (session.events.length > 300) { session.events.length = 300; session.limited = true }
+  return session
+}

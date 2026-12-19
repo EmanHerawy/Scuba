@@ -1,0 +1,14 @@
+[package]
+name = "scuba"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+axum = "0.8"
+bollard = "0.19"
+getrandom = "0.3"
+futures-util = "0.3"
+regex = "1"
+chrono = { version = "0.4", default-features = false }
+serde = { version = "1", features = ["derive"] }
+tokio = { version = "1", features = ["macros", "process", "rt-multi-thread", "signal"] }

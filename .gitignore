@@ -1,0 +1,30 @@
+/target/
+/node_modules/
+/dist/
+
+
+# Local data and credentials
+/local-only/
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+*.log
+
+# Local tooling and generated files
+.DS_Store
+__pycache__/
+*.py[cod]
+.agents/
+.codex/
+.claude/
+.cursor/
+AGENTS.md
+CLAUDE.md
+GEMINI.md
+SKILL.md
+
+# Internal artwork notes
+/app/art/README.md
