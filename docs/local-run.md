@@ -132,3 +132,45 @@ whether an action was approved.
 
 Docker check time, session check time and session file modification time are
 shown separately. A profile session may belong to another container run.
+
+## Aquarium
+
+The Aquarium shows the latest collected profile session. The profile can be
+shared across container runs, so its association with the current run may be
+unverified. A warning appears when the file predates the run or collection
+becomes unavailable.
+
+The fish represents the selected session. The oyster reef marks file requests,
+the shell marks commands, the octopus marks MCP requests, and the jellyfish
+marks model interactions. The same fish artwork is used throughout Scuba.
+User messages and other tools use labeled icons. Commands show a recorded
+exit or result badge when available.
+The journey shows recorded events in time order. Scroll horizontally and
+vertically or drag the water to explore. The time ruler stays at the top.
+Depth separates requests within a turn, and later turns appear below earlier
+ones. Follow the fish with Play journey, or move the position slider. Fit turn
+zooms to the current turn when it fits in the available space.
+
+Bright bubbles trace chronological order. Branches connect related requests.
+Dashed branches mark inferred grouping or requests found in submitted code or
+command text. A dashed file request does not establish execution or file
+access. Time spacing is expanded for readability.
+
+File names and paths are checked against the same patterns used in Overview.
+A flagged name can be a false positive, and sensitive files can go unflagged.
+Scuba does not inspect file contents to determine sensitivity. Hover or focus
+a node for the reason and available outcome. A trail alone cannot prove data
+transfer.
+
+While Aquarium is open, live watch checks the selected profile about every
+two seconds after each check completes. New recorded events move the fish
+when Follow latest is enabled. Click any item to inspect it while checks
+continue. Follow latest returns to the newest record and shows the number of
+new records received while browsing. Pause live stops Aquarium checks until
+Go live is selected. Other views continue their normal 15-second refresh.
+Updates depend on when the agent writes its session file. Scuba cannot see
+unrecorded actions, and a profile can belong to another container run.
+
+Unchanged profile revisions use a conditional request to avoid downloading
+the session again. Live watch can temporarily show stale data if the source
+is unavailable and resumes checks automatically.

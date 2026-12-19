@@ -6,7 +6,7 @@ import type { ToolStep } from './tool-record.ts'
 export type AgentEvent = {
   key: number; at: number; kind: 'User request' | 'Assistant response' | 'Tool call' | 'Command'
   title: string; input: string; result?: string; completedAt?: number; exit?: number; execution?: boolean
-  access?: FileAccess[]; failed?: boolean; commandHint?: string; steps?: ToolStep[]; codeMode?: boolean; reportedByCode?: boolean
+  parentKey?: number; access?: FileAccess[]; failed?: boolean; commandHint?: string; steps?: ToolStep[]; codeMode?: boolean; reportedByCode?: boolean
 }
 export type Session = {
   id: string; provider: 'Codex CLI' | 'Claude Code'; started?: number; mode?: string; model: string; cwd: string; version: string
@@ -94,6 +94,10 @@ export function parseSession(text: string): Session {
     try { row = record(JSON.parse(line)) } catch { session.limited = true; continue }
     const payload = record(row.payload)
     const at = timestamp(row.timestamp)
+    if (row.type === 'session_meta' && session.id && typeof payload.id === 'string'
+      && payload.id.toLowerCase() !== session.id.toLowerCase()) {
+      throw new Error('The file contains records from multiple Codex sessions.')
+    }
     if (row.type === 'session_meta' && !session.id) {
       if (typeof payload.id !== 'string' || !/^[0-9a-f-]{36}$/i.test(payload.id) || typeof payload.cli_version !== 'string') {
         throw new Error('The file has no supported Codex session identity.')
@@ -206,6 +210,7 @@ function parseClaude(text: string): Session {
     approvalPolicy: '', sandbox: '', events: [], limited: false }
   const calls = new Map<string, AgentEvent>()
   const seen = new Set<string>()
+  const lineage = new Map<string, number>()
   let ordinal = 0
   for (const line of text.split('\n')) {
     if (!line.trim()) continue
@@ -226,10 +231,21 @@ function parseClaude(text: string): Session {
     const message = record(row.message)
     session.model = safe(message.model) || session.model
     const content = message.content
-    if (typeof content === 'string' && row.type === 'user') {
-      session.events.push({ key: ordinal * 1000, kind: 'User request', title: 'User request', input: displayText(content), at })
+    let rowKey = typeof row.parentUuid === 'string' ? lineage.get(row.parentUuid) : undefined
+    let blockParent = rowKey
+    const append = (event: AgentEvent, parent: number | undefined) => {
+      if (parent !== undefined) event.parentKey = parent
+      session.events.push(event)
+      rowKey = event.key
     }
-    if (!Array.isArray(content)) continue
+    const remember = () => {
+      if (typeof row.uuid === 'string' && row.uuid.length <= 256 && rowKey !== undefined) lineage.set(row.uuid, rowKey)
+    }
+    if (typeof content === 'string' && row.type === 'user') {
+      append({ key: ordinal * 1000, kind: 'User request', title: 'User request', input: displayText(content), at }, rowKey)
+    }
+    if (!Array.isArray(content)) { remember(); continue }
+    let userTextAdded = false
     for (const [index, part] of content.entries()) {
       const block = record(part)
       if (row.type === 'assistant' && block.type === 'tool_use' && typeof block.id === 'string'
@@ -243,19 +259,27 @@ function parseClaude(text: string): Session {
           at, steps: [step], ...(access.length ? { access } : {}),
           ...(block.name === 'Bash' && shellHint('bash', block.input) ? { commandHint: shellHint('bash', block.input) } : {}) }
         calls.set(block.id, request)
-        session.events.push(request)
+        append(request, blockParent)
+      } else if (row.type === 'user' && block.type === 'text' && typeof block.text === 'string' && !userTextAdded) {
+        const text = content.map(record).filter(item => item.type === 'text' && typeof item.text === 'string')
+          .map(item => displayText(item.text)).join(' ')
+        append({ key: ordinal * 1000 + index, kind: 'User request', title: 'User request', input: displayText(text), at }, rowKey)
+        userTextAdded = true
       } else if (row.type === 'user' && block.type === 'tool_result' && typeof block.tool_use_id === 'string') {
         const call = calls.get(block.tool_use_id)
         if (!call || call.result !== undefined) continue
         call.result = call.steps?.some(step => step.sensitive) ? '[content hidden]' :
           toolOutput(block.content, call.steps ?? [], false).text
         call.completedAt = at
+        rowKey = call.key
         if (typeof block.is_error === 'boolean') call.failed = block.is_error
       } else if (row.type === 'assistant' && block.type === 'text' && typeof block.text === 'string') {
-        session.events.push({ key: ordinal * 1000 + index, kind: 'Assistant response',
-          title: 'Assistant response', input: displayText(block.text), at })
+        append({ key: ordinal * 1000 + index, kind: 'Assistant response',
+          title: 'Assistant response', input: displayText(block.text), at }, rowKey)
+        blockParent = rowKey
       }
     }
+    remember()
   }
   if (!session.id) throw new Error('The file has no supported Claude session identity.')
   summarize(session)

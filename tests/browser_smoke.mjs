@@ -215,10 +215,26 @@ try {
     const original = window.fetch
     window.observationCalls = []
     window.passportCalls = 0
+    window.passportNotModified = 0
+    window.passportVersion = 0
+    window.fixtureSessionStart = Date.now()
     window.fetch = (url, options) => {
       if (url.startsWith('/api/passport/')) {
         window.passportCalls++
-        const timestamp = new Date().toISOString()
+        const selection = new URL(url, location.href).searchParams.get('selection')
+        const files = [{ key: 'fixture-file', session_id: '00000000-0000-0000-0000-000000000001',
+          modified_ms: window.fixtureSessionStart, during_run: true }]
+        if (window.passportMulti) files.push({ key: 'older-file', session_id: '00000000-0000-0000-0000-000000000002',
+          modified_ms: window.fixtureSessionStart - 1000, during_run: false })
+        if (window.passportNewest) files.unshift({ key: 'new-file', session_id: '00000000-0000-0000-0000-000000000003',
+          modified_ms: window.fixtureSessionStart + 1000, during_run: true })
+        const activeFile = selection ? files.find(file => file.key === selection) : files[0]
+        const tag = '"revision-' + window.passportVersion + '-' + (selection || 'latest') + '-' + files.length + '"'
+        if (options?.headers?.['If-None-Match'] === tag) {
+          window.passportNotModified++
+          return Promise.resolve(new Response(null, { status: 304, headers: { ETag: tag } }))
+        }
+        const timestamp = new Date(window.fixtureSessionStart).toISOString()
         const rows = [
           { type: 'session_meta', payload: { id: '00000000-0000-0000-0000-000000000001', cli_version: '0.177.4', timestamp } },
           { type: 'turn_context', payload: { model: 'fixture-model', approval_policy: { granular: { request_permissions: true, rules: false } }, sandbox_policy: { type: 'workspace-write' } } },
@@ -233,12 +249,23 @@ try {
           { type: 'response_item', payload: { type: 'function_call', name: 'web_search', call_id: 'f', arguments: JSON.stringify({ search_query: [{ q: 'example' }] }) } },
           { type: 'response_item', payload: { type: 'function_call', name: 'other_tool', call_id: 'g', arguments: '{}' } },
         ]
-        const text = rows.map(row => JSON.stringify({ ...row, timestamp })).join(String.fromCharCode(10))
+        for (let version = 1; version <= window.passportVersion; version++) rows.push({
+          type: 'event_msg', timestamp: new Date(window.fixtureSessionStart + version * 1000).toISOString(),
+          payload: { type: 'agent_message', message: 'Live update ' + version }
+        })
+        const activeRows = activeFile?.key === 'fixture-file' ? rows : activeFile ? [
+          { type: 'session_meta', payload: { id: activeFile.session_id, cli_version: 'test', timestamp } },
+          { type: 'turn_context', payload: { model: 'selected-model', approval_policy: 'on-request', sandbox_policy: { type: 'read-only' } } },
+          { type: 'event_msg', payload: { type: 'agent_message', message: activeFile.key === 'older-file' ? 'Older session only' : 'Newest session only' } }
+        ] : []
+        const text = activeRows.map(row => JSON.stringify({ ...row, timestamp: row.timestamp ?? timestamp })).join(String.fromCharCode(10))
         return Promise.resolve(Response.json({
           configured_image: 'fishbowl-codex:0.177.4', agent: 'codex', identity_source: 'Container entrypoint',
-          started_at: timestamp, session_status: 'loaded', session_count: 1, session_modified_ms: Date.now(),
+          started_at: timestamp, session_status: activeFile ? 'loaded' : 'selection_missing',
+          session_count: files.length, session_modified_ms: activeFile?.modified_ms ?? null,
+          session_files: files, session_key: activeFile?.key ?? null,
           session_during_run: true, session_limited: false, session_text: text
-        }))
+        }, { headers: { ETag: tag } }))
       }
       if (!url.startsWith('/api/observe/')) return original(url, options)
       const scoped = new URL(url, location.href)
@@ -267,24 +294,61 @@ try {
   await waitFor(() => evaluate('document.querySelector(".passport-name")?.textContent === "Codex CLI"'))
   await click('Aquarium')
   await waitFor(() => evaluate('document.querySelectorAll(".aq-node").length > 0'))
+  assert.equal(await evaluate('document.querySelector(".aq-fish").src.includes("tank-fish")'), true)
+  assert.equal(await evaluate('!!document.querySelector(".aq-ruler .aq-tick") && !!document.querySelector(".aq-edge.order") && !!document.querySelector(".aq-edge.branch")'), true)
   assert.equal(await evaluate('getComputedStyle(document.querySelector(".aq-window")).backgroundImage.includes("aquarium-scene")'), true)
   await viewport(360, 800)
   assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth'), true)
+  await evaluate(`for (let i=0; i<8; i++) document.querySelector('.aq-zoom button[aria-label="Zoom in"]').click()`)
   await evaluate('document.querySelector(".aq-scroll").scrollTo(100, 100)')
   await waitFor(() => evaluate('document.querySelector(".aq-scroll").scrollLeft > 0 && document.querySelector(".aq-scroll").scrollTop > 0'))
   await viewport(1440, 900)
-  await evaluate('document.querySelectorAll(".aq-zoom button")[1].click()')
-  assert.equal(await evaluate('document.querySelector(".aq-zoom").textContent.includes("125%")'), true)
-  await evaluate('document.querySelectorAll(".aq-zoom button")[0].click()')
+  await evaluate('document.querySelector(".aq-zoom button").click()')
+  const fitZoom = await evaluate('document.querySelector(".aq-zoom span").textContent')
+  await evaluate(`document.querySelector('.aq-zoom button[aria-label="Zoom in"]').click()`)
+  assert.notEqual(await evaluate('document.querySelector(".aq-zoom span").textContent'), fitZoom)
+  await evaluate('document.querySelector(".aq-zoom button").click()')
 
+  await evaluate('document.querySelector(".aq-scroll").scrollTo(0, 0)')
+  await waitFor(() => evaluate('!!document.querySelector(".aq-read.inferred .aq-creature-oyster")'))
+  assert.equal(await evaluate('!!document.querySelector(".aq-command .aq-creature-shell")'), true)
+  assert.equal(await evaluate('getComputedStyle(document.querySelector(".aq-creature")).backgroundImage.includes("aquarium-objects")'), true)
   await cdp('Emulation.setFocusEmulationEnabled', { enabled: true })
+  await evaluate('document.querySelector(".aq-read.inferred").focus({preventScroll:true})')
+  await waitFor(() => evaluate('document.querySelector("[role=tooltip]")?.textContent.includes("Environment file name")'))
+  assert.equal(await evaluate('document.querySelector("[role=tooltip]").textContent.includes("Contents were not inspected")'), true)
+  assert.equal(await evaluate('document.querySelector("[role=tooltip]").textContent.includes("sensitive-canary")'), false)
+  await evaluate('document.querySelector(".aq-read.inferred").blur()')
   await evaluate('document.querySelector(".aq-node").focus({preventScroll:true})')
   await waitFor(() => evaluate('!!document.querySelector("[role=tooltip]")'))
   await evaluate('document.querySelector(".aq-node").blur()')
   await cdp('Emulation.setFocusEmulationEnabled', { enabled: false })
-  await evaluate('Array.from(document.querySelectorAll(".aq-controls button")).find(b=>b.textContent.includes("Play trail")).click()')
-  await waitFor(() => evaluate('Array.from(document.querySelectorAll(".aq-controls button")).some(b=>b.textContent.includes("Pause"))'))
-  await evaluate('Array.from(document.querySelectorAll(".aq-controls button")).find(b=>b.textContent.includes("Pause")).click()')
+  await cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] })
+  await evaluate('Array.from(document.querySelectorAll(".aq-controls button")).find(b=>b.textContent.includes("Play journey")).click()')
+  await waitFor(() => evaluate('document.querySelector(".aq-scrub input").value === "1"'))
+  const fishStart = await evaluate('parseFloat(document.querySelector(".aq-fish").style.left)')
+  await delay(250)
+  const fishMoving = await evaluate('parseFloat(document.querySelector(".aq-fish").style.left)')
+  assert.ok(fishMoving > fishStart, 'Fish should move along the journey during playback')
+  await evaluate('Array.from(document.querySelectorAll(".aq-controls button")).find(b=>b.textContent.includes("Pause journey")).click()')
+  await cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] })
+  await evaluate('document.querySelector(".aq-follow").click(); window.passportVersion = 1')
+  await waitFor(() => evaluate('!!document.querySelector(".aq-node.aq-assistant.active")'))
+  await waitFor(() => evaluate('window.passportNotModified > 0'))
+  await evaluate('document.querySelector(".aq-follow").click(); window.passportVersion = 2')
+  await waitFor(() => evaluate('document.querySelector(".aq-follow").textContent.includes("1 new")'))
+  await evaluate('document.querySelector(".aq-follow").click()')
+  await waitFor(() => evaluate('document.querySelector(".aq-follow").getAttribute("aria-pressed") === "true"'))
+  await evaluate('document.querySelector(".aq-live").click()')
+  await waitFor(() => evaluate('document.querySelector(".aq-live-status").textContent.includes("Live paused")'))
+  await delay(200)
+  const pausedCalls = await evaluate('window.passportCalls')
+  await evaluate('window.passportVersion = 3')
+  await delay(2300)
+  assert.equal(await evaluate('window.passportCalls'), pausedCalls)
+  await evaluate('document.querySelector(".aq-live").click()')
+  await waitFor(() => evaluate('window.passportCalls > ' + pausedCalls))
+  await waitFor(() => evaluate('document.querySelector(".aq-live-status").textContent.includes("Live")'))
   await click('Overview')
 
   await waitFor(() => evaluate('document.querySelector(".passport-portrait")?.naturalWidth === 294'))
@@ -308,7 +372,13 @@ try {
   }
   await viewport(1440, 900)
   assert.equal(await evaluate('document.querySelectorAll(".timeline-type-card").length'), 6)
+  const recentHeight = await evaluate('document.querySelector(".timeline-recent-scroll").clientHeight')
+  assert.equal(await evaluate('(() => { const box = document.querySelector(".timeline-recent-scroll"); return box.tabIndex === 0 && box.scrollHeight > box.clientHeight })()'), true)
+  await evaluate('document.querySelector(".timeline-recent-scroll").scrollTop = 100')
+  assert.equal(await evaluate('document.querySelector(".timeline-recent-scroll").scrollTop > 0'), true)
   await evaluate('Array.from(document.querySelectorAll(".timeline-type-card")).find(b => b.textContent.includes("File reads")).click()')
+  await waitFor(() => evaluate('document.querySelector(".timeline-recent-scroll").scrollTop === 0'))
+  assert.equal(await evaluate('document.querySelector(".timeline-recent-scroll").clientHeight'), recentHeight)
   assert.equal(await evaluate('document.querySelectorAll(".timeline-record").length'), 2)
   await click('Clear filters')
   await evaluate('document.querySelector(".timeline-attention button").click()')
@@ -346,8 +416,35 @@ try {
   assert.equal(await evaluate('document.body.textContent.includes("synthetic-canary")'), false)
   await click('Sessions')
   await waitFor(() => evaluate('document.querySelector(".passport-breadcrumb strong")?.textContent === "Sessions"'))
-  assert.equal(await evaluate('document.body.textContent.includes("00000000 ·")'), true)
+  assert.equal(await evaluate('document.querySelector(".session-group-button strong")?.title === "00000000-0000-0000-0000-000000000001"'), true)
   await click('Overview')
+  await evaluate('window.passportMulti = true')
+  await refresh()
+  await waitFor(() => evaluate('document.querySelectorAll(".session-group-button").length === 2'))
+  await viewport(320, 900)
+  assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth'), true, 'Session groups overflow')
+  await viewport(1440, 900)
+  await evaluate('document.querySelectorAll(".session-group-button")[1].click()')
+  await waitFor(() => evaluate('document.querySelector(".timeline")?.textContent.includes("Older session only")'))
+  assert.equal(await evaluate('document.querySelector(".timeline")?.textContent.includes("fixture-model")'), false)
+  await evaluate('window.passportNewest = true')
+  await refresh()
+  await waitFor(() => evaluate('document.querySelectorAll(".session-group-button").length === 3'))
+  assert.equal(await evaluate('document.querySelector(".timeline")?.textContent.includes("Older session only")'), true)
+  await click('Aquarium')
+  await waitFor(() => evaluate('document.querySelector(".aq-session")?.textContent.includes("000002")'))
+  await click('Permissions')
+  await waitFor(() => evaluate('document.body.textContent.includes("on-request")'))
+  assert.equal(await evaluate('document.querySelector(".session-select select").value'), 'older-file')
+  await click('Sessions')
+  await waitFor(() => evaluate('document.querySelector(".timeline")?.textContent.includes("Older session only")'))
+  await click('Follow latest')
+  await waitFor(() => evaluate('document.querySelector(".timeline")?.textContent.includes("Newest session only")'))
+  assert.equal(await evaluate('document.querySelector(".timeline")?.textContent.includes("Older session only")'), false)
+  await click('Overview')
+  await evaluate('window.passportMulti = false; window.passportNewest = false')
+  await refresh()
+  await waitFor(() => evaluate('document.querySelectorAll(".session-group-button").length === 1'))
   await click('Monitoring')
   await waitFor(() => evaluate('document.querySelector(".passport-breadcrumb strong")?.textContent === "Monitoring"'))
   await click('Stop monitoring')

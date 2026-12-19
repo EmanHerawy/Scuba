@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { AgentEvent, Session } from './session'
 import { eventLabel, inScope, matchesFile, outcome, outcomeLabel, searchable, toolEvent, toolNames } from './activity-filters'
 import type { FileFilter, Outcome, Scope } from './activity-filters'
@@ -53,8 +53,8 @@ function RecordDetail({ event }: { event: AgentEvent }) {
   </div>
 }
 
-export function ActivityTimeline({ sessions, scope = 'all', variant = 'full' }: {
-  sessions: Session[]; scope?: Scope; variant?: 'full' | 'overview'
+export function ActivityTimeline({ session, scope = 'all', variant = 'full' }: {
+  session: Session; scope?: Scope; variant?: 'full' | 'overview'
 }) {
   const compact = variant === 'overview'
   const initialLimit = compact ? 8 : 15
@@ -69,8 +69,12 @@ export function ActivityTimeline({ sessions, scope = 'all', variant = 'full' }: 
   const [limit, setLimit] = useState(initialLimit)
   const [filtersOpen, setFiltersOpen] = useState(false)
   const [open, setOpen] = useState<Set<number>>(() => new Set())
-  const events = useMemo(() => sessions.flatMap(session => session.timelineEvents ?? session.events)
-    .sort((a, b) => b.at - a.at || b.key - a.key), [sessions])
+  const recentScroll = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (recentScroll.current) recentScroll.current.scrollTop = 0
+  }, [shown, query, tool, result, file, range, typeFilter, attention])
+  const events = useMemo(() => [...(session.timelineEvents ?? session.events)]
+    .sort((a, b) => b.at - a.at || b.key - a.key), [session])
   const scoped = events.filter(event => inScope(event, scope))
   const names = [...new Set(scoped.flatMap(toolNames))].sort((a, b) => a.localeCompare(b))
   const now = Date.now(), cutoff = duration[range] ? now - duration[range] : -Infinity
@@ -131,7 +135,7 @@ export function ActivityTimeline({ sessions, scope = 'all', variant = 'full' }: 
   const errors = scoped.filter(e => toolEvent(e) && outcome(e) === 'error').length
   const sensitive = scoped.filter(isSensitiveRequest).length
   return <section className={'timeline' + (compact ? ' timeline-overview' : '')} aria-label="Agent activity timeline">
-    {compact && sessions.length > 0 && <div className="timeline-breakdown">
+    {compact && <div className="timeline-breakdown">
       <div className="timeline-breakdown-heading"><div><h3>Activity breakdown</h3><p>Counts show retained records by request type.</p></div>
         {filtered && <button type="button" className="timeline-reset" onClick={reset}>Show all</button>}</div>
       <div className="timeline-type-grid">{breakdownTypes.map(item => {
@@ -198,13 +202,16 @@ export function ActivityTimeline({ sessions, scope = 'all', variant = 'full' }: 
           {allOpen ? 'Collapse all' : 'Expand all'}</button>
       </div>
     </div>}
-    {!visible.length ? <p className="timeline-empty">{sessions.length ? 'No records match these filters.' : 'No session records are available.'}</p> :
-      compact ? <div className="timeline-recent">{visible.map(record)}</div> :
+    {compact ? <div className="timeline-recent-scroll" ref={recentScroll} tabIndex={0} role="region" aria-label="Recent activity records">
+      {visible.length ? <div className="timeline-recent">{visible.map(record)}</div>
+        : <p className="timeline-empty">No records match these filters.</p>}
+      {matches.length > limit && <button className="timeline-more" type="button" onClick={() => setLimit(limit + 30)}>Show older records</button>}
+    </div> : !visible.length ? <p className="timeline-empty">No records match these filters.</p> :
       <div className="timeline-turns">{groups.map(turn => <section className="timeline-turn" key={turn.key}>
         <div className="timeline-turn-heading"><span>Turn</span><time dateTime={new Date(turn.at).toISOString()}>{stamp(turn.at)}</time></div>
         {turn.events.map(record)}
       </section>)}</div>}
-    {matches.length > limit && <button className="timeline-more" type="button" onClick={() => setLimit(limit + 30)}>Show older records</button>}
+    {!compact && matches.length > limit && <button className="timeline-more" type="button" onClick={() => setLimit(limit + 30)}>Show older records</button>}
     <p className="timeline-note">Session records describe requests and results. File changes and network connections require independent evidence.</p>
   </section>
 }

@@ -32,4 +32,27 @@ assert.throws(() => parseSession('x'.repeat(sessionFileLimit + 1)), /import limi
 const large = parse(...Array.from({ length: 400 }, () => row('event_msg', { type: 'user_message', message: 'synthetic' })))
 assert.equal(large.events.length, 300)
 assert.equal(large.limited, true)
+const claudeId = '00000000-0000-0000-0000-000000000002'
+const claudeRow = (type, uuid, parentUuid, content) => JSON.stringify({
+  timestamp, type, sessionId: claudeId, uuid, parentUuid, message: { content }
+})
+const claude = parseSession([
+  claudeRow('user', 'user-1', undefined, 'Inspect'),
+  claudeRow('assistant', 'model-1', 'user-1', [
+    { type: 'text', text: 'Checking' },
+    { type: 'tool_use', id: 'a', name: 'Read', input: { file_path: 'a.txt' } },
+    { type: 'tool_use', id: 'b', name: 'Read', input: { file_path: 'b.txt' } }
+  ]),
+  claudeRow('user', 'result-1', 'model-1', [{ type: 'tool_result', tool_use_id: 'b', content: 'Done' }]),
+  claudeRow('assistant', 'model-2', 'result-1', [{ type: 'text', text: 'Finished' }]),
+  claudeRow('user', 'user-2', 'model-2', [{ type: 'text', text: 'Next' }, { type: 'text', text: 'request' }])
+].join('\n'))
+const user = claude.events.find(e => e.kind === 'User request' && e.input === 'Inspect')
+const model = claude.events.find(e => e.input === 'Checking')
+const tools = claude.events.filter(e => e.kind === 'Tool call')
+const reply = claude.events.find(e => e.input === 'Finished')
+assert.equal(model.parentKey, user.key)
+assert.ok(tools.every(e => e.parentKey === model.key))
+assert.equal(reply.parentKey, tools[0].key) // Events are sorted newest first.
+assert.equal(claude.events.find(e => e.input === 'Next request')?.parentKey, reply.key)
 console.log('Session identity, call matching, deduplication, masking, malformed input, and retention passed')

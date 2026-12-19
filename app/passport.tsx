@@ -4,25 +4,28 @@ import type { Session } from './session'
 import { ActivityTimeline } from './activity-timeline'
 import type { ContainerSecurity, PassportMetadata } from './passport-data'
 import { accessBoundaryNote, approvalPrompt } from './passport-presentation'
+import { SessionGroups, shortSessionId } from './session-groups'
+import type { SessionGroupProps } from './session-groups'
 
 const unavailable = 'Unavailable'
 const date = (at?: number | null) => at == null || !Number.isFinite(at) ? unavailable
   : new Date(at).toLocaleString(undefined, { timeZoneName: 'short' })
 const flag = (value?: boolean | null) => value == null ? unavailable : value ? 'Enabled' : 'Disabled'
 
-export function AgentPassport({ overview, sessions, passport, loading, error, containerState, containerStarted, image, containerStale, removed, metadataAt, sessionCheckedAt }: {
-  overview?: ContainerSecurity; sessions: Session[]; passport?: PassportMetadata; loading: boolean; error: string
+export function AgentPassport({ overview, session, passport, loading, error, containerState, containerStarted, image, containerStale, removed, metadataAt, sessionCheckedAt, sessionControls }: {
+  overview?: ContainerSecurity; session?: Session; passport?: PassportMetadata; loading: boolean; error: string
   containerState?: string | null; containerStarted?: string | null; image: string; containerStale: boolean; removed: boolean; metadataAt?: number; sessionCheckedAt?: number
+  sessionControls: SessionGroupProps
 }) {
   const names = { codex: 'Codex CLI', claude: 'Claude Code', kimi: 'Kimi Code' }
-  const session = sessions.length === 1 ? sessions[0] : undefined
   const agent = session?.provider ?? (passport?.agent ? names[passport.agent] : undefined)
   const messages: Record<string, string> = {
     no_session: 'No session files were found in this container profile.',
     not_running: 'The container is stopped or paused.',
     unsupported: 'A session reader is unavailable for this agent.',
     discovery_unavailable: 'Docker could not list the session files.',
-    read_unavailable: 'Docker found a session but could not read it.'
+    read_unavailable: 'Docker found a session but could not read it.',
+    selection_missing: 'The selected session file is unavailable.'
   }
   const empty = loading ? 'Discovering the container session…' : passport?.parseError
     ? 'The discovered session format could not be read.'
@@ -44,7 +47,7 @@ export function AgentPassport({ overview, sessions, passport, loading, error, co
         <div className="passport-identity">
           <img className="passport-portrait" src={agentPortrait} alt="" width={294} height={294} draggable={false}/>
           <div><h3 className="passport-name">{agent ?? (loading ? 'Detecting agent…' : 'Unknown agent')}</h3>
-            <p className="passport-source">{session ? 'Latest profile session' : passport?.identity_source || 'Identity unavailable'}</p>
+            <p className="passport-source">{session ? 'Selected profile session' : passport?.identity_source || 'Identity unavailable'}</p>
             {session?.version && <span className="passport-version">v{session.version}</span>}</div>
         </div>
         <div className="passport-fact-group"><h3>{session?.provider === 'Codex CLI' ? 'Codex settings' : 'Agent settings'}</h3>
@@ -54,7 +57,7 @@ export function AgentPassport({ overview, sessions, passport, loading, error, co
             <dt>{session?.provider === 'Claude Code' ? 'Permission mode' : 'Approval policy'}</dt><dd>{session?.mode || session?.approvalPolicy || unavailable}</dd>
             {session?.sandbox && <><dt>Command sandbox</dt><dd>{session.sandbox}</dd></>}
             {session?.agentNetwork && <><dt>Agent network policy</dt><dd>{session.agentNetwork}</dd></>}
-            <dt>Session ID</dt><dd>{session ? session.id.slice(0, 8) : unavailable}</dd>
+            <dt>Session ID</dt><dd title={session?.id}>{session ? shortSessionId(session.id) : unavailable}</dd>
           </dl>
           {session?.approvalPolicy === 'granular' && <p className="passport-muted">Prompt behavior is set separately for each category.</p>}
           {!!session?.approvalDetails?.length && <details className="passport-security">
@@ -105,23 +108,24 @@ export function AgentPassport({ overview, sessions, passport, loading, error, co
     </section>
     <section className="passport-panel passport-activity" aria-labelledby="activity-title">
       <div className="passport-activity-heading">
-        <div className="passport-section-heading"><span className="passport-eyebrow">Session records</span><h2 id="activity-title">Activity</h2></div>
+        <div className="passport-section-heading"><span className="passport-eyebrow">Session records</span><h2 id="activity-title">Activity by session</h2></div>
         <div className="passport-source-line" role="status">
           <span className={'passport-live-dot' + (error || !session ? ' inactive' : '')}/>
-          <div><strong>{error ? 'Refresh failed' : loading ? 'Discovering session' : session ? 'Latest profile session' : 'Session unavailable'}</strong>
-            <small>{error || (passport?.session_modified_ms != null ? 'File modified ' + date(passport.session_modified_ms) + ' · Run association unverified'
-              : 'Discovery runs automatically while this profile is open.')}</small></div>
+          <div><strong>{error ? 'Refresh failed' : loading ? 'Loading session' : session ? 'Selected session' : 'Session unavailable'}</strong>
+            <small>{error || 'Profile sessions are discovered automatically.'}</small></div>
         </div>
       </div>
       {sessionCheckedAt != null && <p className="passport-group-source">Session source checked {date(sessionCheckedAt)}{error ? ' · last successful check' : ''}</p>}
-      {passport?.session_during_run === false && <p className="passport-warning">This file predates the current container run. Its activity may belong to an earlier run.</p>}
-      {session ? <ActivityTimeline key={session.id} sessions={sessions} variant="overview"/>
-        : <p className="passport-empty">{empty}</p>}
+      {sessionControls.files.find(file => file.key === sessionControls.activeKey)?.during_run === false &&
+        <p className="passport-warning">This file predates the current container run. Its activity may belong to an earlier run.</p>}
+      {(sessionControls.files.length > 0 || sessionControls.selection) ? <SessionGroups {...sessionControls}>
+        {session ? <ActivityTimeline key={session.id} session={session} variant="overview"/>
+          : <p className="passport-empty">{loading ? 'Loading selected session…' : empty}</p>}
+      </SessionGroups> : <p className="passport-empty">{empty}</p>}
       <div className="passport-coverage">
         <strong>Coverage</strong>
-        <p>Activity comes from the latest profile session. A shared profile can contain records from another run. File requests can be inferred from submitted code. Indirect access and approval decisions may be missing.</p>
+        <p>Each group shows one profile session file. A shared profile can contain records from another run. File requests can be inferred from submitted code. Indirect access and approval decisions may be missing.</p>
         {(passport?.session_limited || session?.limited) && <p>Some records were omitted. Counts cover the parsed window.</p>}
-        {passport?.session_count != null && passport.session_count > 1 && <p>{passport.session_count} session files were found. Only the latest is shown.</p>}
         {passport?.configured_image && <p>Configured image · <code>{passport.configured_image}</code></p>}
       </div>
     </section>

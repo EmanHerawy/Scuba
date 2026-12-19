@@ -2,7 +2,8 @@ use super::{App, Failure, connect, failure, valid_id};
 use axum::{
     Json,
     extract::{Path, Query, State},
-    http::{HeaderMap, HeaderValue},
+    http::{HeaderMap, HeaderValue, StatusCode, header},
+    response::{IntoResponse, Response},
 };
 use bollard::{
     Docker,
@@ -13,7 +14,12 @@ use bollard::{
 use chrono::DateTime;
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
-use std::{sync::Arc, time::Duration};
+use std::{
+    collections::hash_map::DefaultHasher,
+    hash::{Hash, Hasher},
+    sync::Arc,
+    time::Duration,
+};
 
 const LIMIT: usize = 2 * 1024 * 1024;
 const DISCOVERY_LIMIT: usize = 128 * 1024;
@@ -25,7 +31,7 @@ pub(crate) struct SessionPath {
     path: String,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "lowercase")]
 enum Agent {
     Codex,
@@ -42,6 +48,19 @@ struct SessionFile {
 }
 
 #[derive(Serialize)]
+struct SessionEntry {
+    key: String,
+    session_id: Option<String>,
+    modified_ms: u64,
+    during_run: bool,
+}
+
+#[derive(Default, Deserialize)]
+pub(crate) struct AutoQuery {
+    selection: Option<String>,
+}
+
+#[derive(Serialize)]
 pub(crate) struct Passport {
     container: super::observe::Overview,
     configured_image: Option<String>,
@@ -50,6 +69,8 @@ pub(crate) struct Passport {
     started_at: Option<String>,
     session_status: &'static str,
     session_count: usize,
+    session_files: Vec<SessionEntry>,
+    session_key: Option<String>,
     session_modified_ms: Option<u64>,
     session_during_run: Option<bool>,
     session_limited: bool,
@@ -336,12 +357,66 @@ async fn read_file(docker: &Docker, id: &str, path: &str) -> Result<(String, boo
     Err(Failure::Unavailable)
 }
 
+// The tag identifies the discovered file revision without exposing its path.
+// Keys select only files found by discovery. Paths stay on the server.
+fn file_key(file: &SessionFile) -> String {
+    let mut hash = DefaultHasher::new();
+    file.path.hash(&mut hash);
+    format!("{:016x}", hash.finish())
+}
+
+fn filename_session_id(file: &SessionFile) -> Option<String> {
+    let stem = file.path.rsplit('/').next()?.strip_suffix(".jsonl")?;
+    let candidate = if stem.starts_with("rollout-") {
+        stem.get(stem.len().checked_sub(36)?..)?
+    } else {
+        stem
+    };
+    (candidate.len() == 36
+        && candidate.bytes().enumerate().all(|(i, b)| {
+            if [8, 13, 18, 23].contains(&i) {
+                b == b'-'
+            } else {
+                b.is_ascii_hexdigit()
+            }
+        }))
+    .then(|| candidate.to_ascii_lowercase())
+}
+
+fn revision_tag(file: &SessionFile, files: &[SessionFile], passport: &Passport) -> String {
+    let mut hash = DefaultHasher::new();
+    file.path.hash(&mut hash);
+    file.modified_ms.hash(&mut hash);
+    file.size.hash(&mut hash);
+    passport.started_at.hash(&mut hash);
+    passport.agent.hash(&mut hash);
+    passport.configured_image.hash(&mut hash);
+    passport.session_count.hash(&mut hash);
+    for entry in files {
+        entry.path.hash(&mut hash);
+        entry.modified_ms.hash(&mut hash);
+        entry.size.hash(&mut hash);
+        entry.during_run.hash(&mut hash);
+    }
+    format!(r#""{:016x}""#, hash.finish())
+}
+
 pub(crate) async fn auto(
     State(app): State<Arc<App>>,
     Path(id): Path<String>,
-) -> Result<Json<Passport>, Failure> {
+    Query(query): Query<AutoQuery>,
+    headers: HeaderMap,
+) -> Result<Response, Failure> {
     if !valid_id(&id) {
         return Err(Failure::Removed);
+    }
+    if query.selection.as_deref().is_some_and(|key| {
+        key.len() != 16
+            || !key
+                .bytes()
+                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+    }) {
+        return Err(Failure::Unsupported);
     }
     let docker = connect(app.endpoint.as_deref().map_err(|error| *error)?)?;
     tokio::time::timeout(Duration::from_secs(20), async move {
@@ -389,32 +464,73 @@ pub(crate) async fn auto(
             started_at,
             session_status: "unsupported",
             session_count: 0,
+            session_files: vec![],
+            session_key: None,
             session_modified_ms: None,
             session_during_run: None,
             session_limited: false,
             session_text: None,
         };
         let Some(agent @ (Agent::Codex | Agent::Claude)) = agent else {
-            return Ok(Json(result));
+            return Ok(Json(result).into_response());
         };
         if !running {
             result.session_status = "not_running";
-            return Ok(Json(result));
+            return Ok(Json(result).into_response());
         }
         let files = match discover_files(&docker, &id, agent, started_ms).await {
             Ok(files) => files,
             Err(_) => {
                 result.session_status = "discovery_unavailable";
-                return Ok(Json(result));
+                return Ok(Json(result).into_response());
             }
         };
-        result.session_count = files.len();
-        let Some(file) = files.first() else {
+        let mut keys = std::collections::HashSet::new();
+        let mut session_ids = std::collections::HashSet::new();
+        let mut unidentified = 0;
+        for file in &files {
+            let key = file_key(file);
+            if !keys.insert(key.clone()) {
+                result.session_status = "discovery_unavailable";
+                result.session_files.clear();
+                return Ok(Json(result).into_response());
+            }
+            let session_id = filename_session_id(file);
+            if let Some(id) = &session_id {
+                session_ids.insert(id.clone());
+            } else {
+                unidentified += 1;
+            }
+            result.session_files.push(SessionEntry {
+                key,
+                session_id,
+                modified_ms: file.modified_ms,
+                during_run: file.during_run,
+            });
+        }
+        result.session_count = session_ids.len() + unidentified;
+        let Some(file) = (match query.selection.as_deref() {
+            Some(key) => files.iter().find(|file| file_key(file) == key),
+            None => files.first(),
+        }) else {
+            if query.selection.is_some() {
+                result.session_status = "selection_missing";
+                return Ok(Json(result).into_response());
+            }
             result.session_status = "no_session";
-            return Ok(Json(result));
+            return Ok(Json(result).into_response());
         };
+        result.session_key = Some(file_key(file));
         result.session_modified_ms = Some(file.modified_ms);
         result.session_during_run = Some(file.during_run);
+        let tag = revision_tag(file, &files, &result);
+        if headers
+            .get(header::IF_NONE_MATCH)
+            .and_then(|value| value.to_str().ok())
+            == Some(tag.as_str())
+        {
+            return Ok((StatusCode::NOT_MODIFIED, [(header::ETAG, tag)]).into_response());
+        }
         match read_file(&docker, &id, &file.path).await {
             Ok((text, limited)) => {
                 // A restart during collection would mix two container runs.
@@ -437,7 +553,15 @@ pub(crate) async fn auto(
             }
             Err(_) => result.session_status = "read_unavailable",
         }
-        Ok(Json(result))
+        let loaded = result.session_status == "loaded";
+        let mut response = Json(result).into_response();
+        if loaded {
+            response.headers_mut().insert(
+                header::ETAG,
+                HeaderValue::from_str(&tag).map_err(|_| Failure::Unavailable)?,
+            );
+        }
+        Ok(response)
     })
     .await
     .map_err(|_| Failure::Unavailable)?
@@ -472,6 +596,28 @@ pub(crate) async fn session(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn session_file_keys_and_ids_are_scoped() {
+        let make = |path: &str| SessionFile {
+            path: path.into(),
+            modified_ms: 10,
+            size: 2,
+            during_run: true,
+        };
+        let codex = make(
+            "/home/agent/.codex/sessions/rollout-2026-00000000-0000-0000-0000-000000000001.jsonl",
+        );
+        let claude =
+            make("/home/agent/.claude/projects/work/00000000-0000-0000-0000-000000000001.jsonl");
+        assert_eq!(filename_session_id(&codex), filename_session_id(&claude));
+        assert!(filename_session_id(&codex).is_some());
+        assert_ne!(file_key(&codex), file_key(&claude));
+        assert_eq!(file_key(&codex), file_key(&codex));
+        assert!(
+            filename_session_id(&make("/home/agent/.codex/sessions/rollout-test.jsonl")).is_none()
+        );
+    }
+
     #[test]
     fn paths_and_identity_are_scoped() {
         assert!(valid_path(

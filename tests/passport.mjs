@@ -33,6 +33,10 @@ const codex = [
   { type: 'response_item', payload: { type: 'function_call_output', call_id: '1', output: 'sensitive-canary' } },
 ].map(row => JSON.stringify({ ...row, timestamp })).join('\n')
 const parsed = parseSession(codex)
+assert.throws(() => parseSession([
+  { type: 'session_meta', payload: { id, cli_version: 'test' } },
+  { type: 'session_meta', payload: { id: '00000000-0000-0000-0000-000000000002', cli_version: 'test' } },
+].map(row => JSON.stringify({ ...row, timestamp })).join('\n')), /multiple Codex sessions/)
 assert.equal(parsed.provider, 'Codex CLI')
 assert.equal(parsed.events[0].result, '[content hidden]')
 assert.equal(JSON.stringify(parsed).includes('sensitive-canary'), false)
