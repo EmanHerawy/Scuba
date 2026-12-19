@@ -91,12 +91,19 @@ Individual approval decisions and indirect file reads may be absent from
 session records. File requests inferred from code-mode submissions are marked
 as inferred.
 
-The Conversation & tools timeline groups messages and tool requests by turn.
-Use the record-type buttons to show or hide user messages, assistant messages,
-and tool calls. Search across visible record fields or open Filters to narrow
-by tool, outcome, file activity, or time. Expand a record to inspect its
-request and returned output. The same controls are available in Sessions and
-Explore, including the tool, command, and file views.
+Overview shows the selected container and agent settings alongside recent
+activity. Select an activity type to filter the list, or select reported errors
+or sensitive requests. Open Filters to show or hide user messages, assistant
+messages and tool calls, or to narrow by tool, outcome, file activity and time.
+Search records or expand one to inspect its request and returned output. Counts
+cover retained session records. File operations in the session are requests,
+and their execution may require separate evidence. The sensitive-file filter
+matches names commonly used for credentials and configuration. Open its guide
+to see the patterns and expand a record to see why it was flagged. Name matching
+can miss sensitive files and can flag harmless ones.
+
+Sessions and Explore also provide a conversation and tools timeline. The full
+timeline groups records by turn.
 
 Code-mode requests are identified from literal tool calls in submitted code.
 Dynamic arguments and conditional execution may be unavailable. When a shell
@@ -104,3 +111,24 @@ exit code is printed by the code, the timeline identifies it as reported in
 code output. A returned result alone does not establish success. Sensitive
 file requests and their output are hidden, and recognizable credentials are
 masked. Unlabelled private data may still appear in expanded records.
+
+## Network
+
+The Network tab summarizes received and sent bytes from Docker stats, network
+membership and recent comparable sample intervals. Rates require two samples
+with increasing timestamps and counters. Disabled or stopped monitoring shows
+the last available sample.
+
+These counters cover the container interfaces. They do not identify individual
+connections, endpoints, processes or transferred content.
+
+## Permission sources
+
+Overview separates the settings recorded by the agent from Docker’s container
+and mount settings. A sandboxed command is subject to the applicable agent
+sandbox, Docker configuration and operating system file permissions. Approval
+prompt settings describe which prompts may appear. They do not establish
+whether an action was approved.
+
+Docker check time, session check time and session file modification time are
+shown separately. A profile session may belong to another container run.

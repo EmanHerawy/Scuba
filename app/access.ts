@@ -1,15 +1,38 @@
-export type FileAccess = { operation: 'Read' | 'Edit' | 'Change'; target: string; sensitive: boolean; inferred?: boolean }
+export type SensitiveReason = 'environment' | 'credential-directory' | 'credential-config' | 'ssh-key' | 'key-extension'
+export type FileAccess = {
+  operation: 'Read' | 'Edit' | 'Change'; target: string; sensitive: boolean; inferred?: boolean; sensitivityReason?: SensitiveReason
+}
 
 const sensitivePath = /(?:^|[\\/])(?:\.env(?:\.[^\\/]*)?|\.ssh|\.aws|\.gnupg|\.netrc|\.npmrc|credentials?(?:\.[^\\/]*)?|auth\.json|id_(?:rsa|ed25519|ecdsa)(?:\.pub)?|[^\\/]*\.(?:pem|key|p12|pfx))(?=$|[\\/])/i
+export const sensitiveReasonLabels: Record<SensitiveReason, string> = {
+  environment: 'Environment file name',
+  'credential-directory': 'Credential directory name',
+  'credential-config': 'Credential configuration name',
+  'ssh-key': 'SSH key name',
+  'key-extension': 'Key or certificate extension'
+}
 const object = (value: unknown): Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
 
+function sensitivityReason(path: string): SensitiveReason | undefined {
+  const match = sensitivePath.exec(path)
+  if (!match) return undefined
+  const name = match[0].replace(/^[\\/]/, '').toLowerCase()
+  if (name === '.env' || name.startsWith('.env.')) return 'environment'
+  if (['.ssh', '.aws', '.gnupg'].includes(name)) return 'credential-directory'
+  if (/^id_(rsa|ed25519|ecdsa)(\.pub)?$/.test(name)) return 'ssh-key'
+  if (/\.(pem|key|p12|pfx)$/.test(name)) return 'key-extension'
+  return 'credential-config'
+}
+
 function target(path: string, operation: FileAccess['operation']): FileAccess {
-  const sensitive = sensitivePath.test(path)
+  const reason = sensitivityReason(path)
+  const sensitive = !!reason
   const name = path.split(/[\\/]/).at(-1) ?? ''
   return {
     operation, sensitive,
     target: sensitive ? 'Sensitive file' : /^[\p{L}\p{N}._ -]{1,80}$/u.test(name) ? name : 'Workspace file',
+    ...(reason ? { sensitivityReason: reason } : {}),
   }
 }
 

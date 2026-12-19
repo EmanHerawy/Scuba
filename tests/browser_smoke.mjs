@@ -221,10 +221,17 @@ try {
         const timestamp = new Date().toISOString()
         const rows = [
           { type: 'session_meta', payload: { id: '00000000-0000-0000-0000-000000000001', cli_version: '0.177.4', timestamp } },
-          { type: 'turn_context', payload: { model: 'fixture-model', approval_policy: { granular: { request_permissions: true } }, sandbox_policy: { type: 'workspace-write' } } },
+          { type: 'turn_context', payload: { model: 'fixture-model', approval_policy: { granular: { request_permissions: true, rules: false } }, sandbox_policy: { type: 'workspace-write' } } },
           { type: 'event_msg', payload: { type: 'user_message', message: 'password=synthetic-canary' } },
           { type: 'response_item', payload: { type: 'function_call', name: 'exec_command', call_id: 'a', arguments: JSON.stringify({ cmd: 'cat /workspace/.env' }) } },
           { type: 'response_item', payload: { type: 'function_call_output', call_id: 'a', output: 'sensitive-canary' } },
+          { type: 'response_item', payload: { type: 'function_call', name: 'Read', call_id: 'b', arguments: JSON.stringify({ file_path: '/workspace/config.ts' }) } },
+          { type: 'response_item', payload: { type: 'function_call', name: 'Edit', call_id: 'c', arguments: JSON.stringify({ file_path: '/workspace/config.ts' }) } },
+          { type: 'response_item', payload: { type: 'function_call', name: 'exec_command', call_id: 'd', arguments: JSON.stringify({ cmd: 'npm test' }) } },
+          { type: 'response_item', payload: { type: 'function_call_output', call_id: 'd', output: ['Chunk ID: abc123', 'Wall time: 0.1 seconds', 'Process exited with code 1', 'Output:', 'fixture failure'].join(String.fromCharCode(10)) } },
+          { type: 'response_item', payload: { type: 'function_call', name: 'mcp__docs__search', call_id: 'e', arguments: JSON.stringify({ query: 'example' }) } },
+          { type: 'response_item', payload: { type: 'function_call', name: 'web_search', call_id: 'f', arguments: JSON.stringify({ search_query: [{ q: 'example' }] }) } },
+          { type: 'response_item', payload: { type: 'function_call', name: 'other_tool', call_id: 'g', arguments: '{}' } },
         ]
         const text = rows.map(row => JSON.stringify({ ...row, timestamp })).join(String.fromCharCode(10))
         return Promise.resolve(Response.json({
@@ -245,11 +252,13 @@ try {
           }, { once: true })
         })
       }
-      const overview = { started_at: '2026-01-01T00:00:00Z', state: 'running', restart_count: 0 }
+      const overview = { started_at: '2026-01-01T00:00:00Z', state: 'running', restart_count: 0, network_mode: 'bridge', networks: ['fixture-net'],
+        workspace_mounted: true, workspace_writable: false, runtime_user: '1000:1000', privileged: false, readonly_root: false }
       const logs = params.has('logs') ? { status: 'available', data: { limited: false, records: [
         { stream: 'stdout', source_at: '2026-01-01T00:00:01Z', text: 'synthetic-observation-line' },
       ] } } : null
-      return Promise.resolve(Response.json({ observed_ms: Date.now(), overview, logs }))
+      const metrics = params.has('metrics') ? { status: 'available', data: { source_at: new Date().toISOString(), rx: 1024, tx: 512 } } : null
+      return Promise.resolve(Response.json({ observed_ms: Date.now(), overview, logs, metrics }))
     }
   })()`)
   const click = label => evaluate('Array.from(document.querySelectorAll("button")).find(button => button.textContent.trim() === ' + JSON.stringify(label) + ').click()')
@@ -260,13 +269,34 @@ try {
   assert.equal(await evaluate('window.passportCalls >= 1'), true)
   assert.equal(await evaluate('document.body.textContent.includes("workspace-write")'), true)
   assert.equal(await evaluate('document.body.textContent.includes("fixture-model")'), true)
+  assert.equal(await evaluate('document.querySelector(".passport-boundary")?.textContent.includes("read-only")'), true)
+  assert.equal(await evaluate('document.body.textContent.includes("Session source checked") && document.body.textContent.includes("Docker checked")'), true)
+  await evaluate('Array.from(document.querySelectorAll("summary")).find(s => s.textContent === "Approval prompt settings").click()')
+  assert.equal(await evaluate('document.body.textContent.includes("Prompts automatically rejected")'), true)
+  await evaluate('Array.from(document.querySelectorAll("summary")).find(s => s.textContent === "How sensitive files are identified").click()')
+  assert.equal(await evaluate('document.body.textContent.includes("does not inspect file contents")'), true)
   assert.equal(await evaluate('document.querySelector(".timeline")?.textContent.includes("Sensitive file")'), true)
   assert.equal(await evaluate('document.body.textContent.includes("sensitive-canary")'), false)
   assert.equal(await evaluate('document.querySelector("input[type=file]") === null'), true)
+  assert.equal(await evaluate('document.querySelector(".passport-breadcrumb strong")?.textContent'), 'Overview')
+  for (const width of [320, 390, 720, 1024, 1440, 1920]) {
+    await viewport(width, 900)
+    assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth'), true, 'Overview overflow at ' + width)
+    assert.equal(await evaluate('document.querySelectorAll(".timeline-type-card").length'), 6)
+  }
+  await viewport(1440, 900)
+  assert.equal(await evaluate('document.querySelectorAll(".timeline-type-card").length'), 6)
+  await evaluate('Array.from(document.querySelectorAll(".timeline-type-card")).find(b => b.textContent.includes("File reads")).click()')
+  assert.equal(await evaluate('document.querySelectorAll(".timeline-record").length'), 2)
+  await click('Clear filters')
+  await evaluate('document.querySelector(".timeline-attention button").click()')
+  assert.equal(await evaluate('document.querySelectorAll(".timeline-record").length'), 1)
+  assert.equal(await evaluate('document.querySelector(".timeline-record")?.textContent.includes("Exit 1")'), true)
+  await click('Clear filters')
+  await click('Filters')
   await click('User messages')
   assert.equal(await evaluate('document.querySelectorAll(".timeline-record.user").length'), 0)
   await click('User messages')
-  await click('Filters')
   await evaluate(`(() => {
     const select = document.querySelectorAll(".timeline-facets select")[2]
     Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set.call(select, "sensitive")
@@ -274,19 +304,30 @@ try {
   })()`)
   assert.equal(await evaluate('document.querySelectorAll(".timeline-record").length'), 1)
   await click('Clear filters')
-  await click('Hide filters')
   await click('Expand all')
-  assert.equal(await evaluate('document.querySelectorAll(".timeline-detail").length'), 2)
+  assert.equal(await evaluate('document.querySelectorAll(".timeline-detail").length'), 8)
   assert.equal(await evaluate('document.body.textContent.includes("sensitive-canary")'), false)
   await click('Collapse all')
   assert.equal(await evaluate('document.querySelectorAll(".timeline-detail").length'), 0)
+  await click('Hide filters')
+  await click('Network')
+  await waitFor(() => evaluate('document.querySelector(".network-view")?.textContent.includes("fixture-net")'))
+  assert.equal(await evaluate('document.querySelector(".network-view")?.textContent.includes("1 KiB")'), true)
+  assert.equal(await evaluate('document.querySelector(".network-view")?.textContent.includes("Per-connection observation is not available")'), true)
+  await viewport(320, 900)
+  assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth'), true, 'Network overflow at 320')
+  await viewport(1440, 900)
+  await click('Overview')
   await click('Explore')
+  await waitFor(() => evaluate('document.querySelector(".passport-breadcrumb strong")?.textContent === "Explore"'))
   await evaluate('document.querySelector(".timeline-record-button").click()')
   assert.equal(await evaluate('document.body.textContent.includes("synthetic-canary")'), false)
   await click('Sessions')
+  await waitFor(() => evaluate('document.querySelector(".passport-breadcrumb strong")?.textContent === "Sessions"'))
   assert.equal(await evaluate('document.body.textContent.includes("00000000 ·")'), true)
   await click('Overview')
   await click('Monitoring')
+  await waitFor(() => evaluate('document.querySelector(".passport-breadcrumb strong")?.textContent === "Monitoring"'))
   await click('Stop monitoring')
   await click('Start monitoring')
   await click('Explore')

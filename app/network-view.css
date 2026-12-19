@@ -1,0 +1,24 @@
+.network-view { min-width: 0; padding: clamp(16px, 1.65vw, 26px); border: 1px solid #385568; border-radius: 14px; background: linear-gradient(145deg, #162f3b, #102733); }
+.network-heading { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; }
+.network-heading h2 { font-size: clamp(1.5rem, 2vw, 2rem); letter-spacing: -.035em; }
+.network-source, .network-intro, .network-note { color: #b7cbd6; font-size: .84rem; }
+.network-intro { margin-top: 6px !important; }
+.network-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 16px; }
+.network-cards > div, .network-interval { min-width: 0; padding: 14px; border: 1px solid #355362; border-radius: 10px; background: #102630; }
+.network-cards span, .network-cards strong, .network-cards small { display: block; overflow-wrap: anywhere; }
+.network-cards span, .network-cards small { color: #b7cbd6; font-size: .78rem; }
+.network-cards strong { color: #f9ecdc; font-size: 1.35rem; margin: 4px 0; }
+.network-interval { margin-top: 12px; }
+.network-interval h3 { font-size: 1rem; margin-bottom: 6px !important; }
+.network-bar { display: flex; width: 100%; height: 10px; overflow: hidden; border-radius: 8px; margin: 12px 0 5px; }
+.network-bar i:first-child { background: #80c8f5; }
+.network-bar i:last-child { background: #54e3c1; }
+.network-legend { display: flex; gap: 14px; color: #b7cbd6; font-size: .76rem; }
+.network-legend span::before { content: ''; display: inline-block; width: 8px; height: 8px; margin-right: 5px; border-radius: 50%; background: #80c8f5; }
+.network-legend span:last-child::before { background: #54e3c1; }
+.network-note { margin-top: 10px !important; }
+.network-history { margin-top: 12px; }
+.network-history summary { color: #83ead0; }
+.network-history table { border-collapse: collapse; width: 100%; font-size: .84rem; }
+.network-history th, .network-history td { text-align: start; padding: 7px; border-bottom: 1px solid #385568; }
+@media (max-width: 600px) { .network-cards { grid-template-columns: minmax(0, 1fr); } }

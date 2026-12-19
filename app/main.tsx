@@ -1,4 +1,5 @@
 import { Dive } from './dive'
+import type { DiveView } from './dive'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import './style.css'
@@ -73,6 +74,7 @@ function App() {
   const [query, setQuery] = useState('')
   const [state, setState] = useState('')
   const [selection, setSelection] = useState<Container>()
+  const [diveView, setDiveView] = useState<DiveView>('Overview')
   const [settingsRequest, setSettingsRequest] = useState(0)
   const [runtime, setRuntime] = useState<Runtime>()
   const request = useRef<AbortController | null>(null)
@@ -191,14 +193,14 @@ function App() {
         <h1 className="passport-sr" ref={detailHeading} tabIndex={-1}>{current.name} agent profile</h1>
         <nav className="passport-breadcrumb" aria-label="Breadcrumb">
           <button aria-label="Back to Tanks" onClick={() => { setSelection(undefined); setRuntime(undefined) }}>Tanks</button>
-          <span aria-hidden="true">/</span><span>{current.name}</span><span aria-hidden="true">/</span><strong>Access</strong>
+          <span aria-hidden="true">/</span><span>{current.name}</span><span aria-hidden="true">/</span><strong aria-current="page">{diveView}</strong>
           <button className="passport-refresh" disabled={loading} onClick={() => void refresh()}>{error ? 'Retry' : 'Refresh'}</button>
         </nav>
         {(removed || error || selectedRuntime?.error || selectedRuntime?.restarted) && <p role="status">
           {removed ? messages.removed : error ? 'Updates paused. ' + messages[error] : selectedRuntime?.error
             ? messages[selectedRuntime.error] : 'New run detected.'}
         </p>}
-        <Dive key={current.id} id={current.id} image={current.image} settingsRequest={settingsRequest} removed={Boolean(removed)} refresh={observedMs} environment={<details className="dive-identity"><summary>Container identity</summary>
+        <Dive key={current.id} id={current.id} image={current.image} view={diveView} onViewChange={setDiveView} settingsRequest={settingsRequest} removed={Boolean(removed)} refresh={observedMs} environment={<details className="dive-identity"><summary>Container identity</summary>
             <dl className="card">
               <dt>Full ID</dt><dd><code>{current.id}</code></dd>
               <dt>Image</dt><dd>{current.image}</dd>
@@ -245,6 +247,7 @@ function App() {
               <button id={'container-' + container.id} aria-label={action + ' ' + container.name}
                 onClick={() => {
                   returnTo.current = { id: container.id, scroll: window.scrollY }
+                  setDiveView('Overview')
                   setSelection(container)
                 }}>{action}</button>
             </li>

@@ -6,6 +6,7 @@ import { parseSession } from './session'
 import { fetchPassport } from './passport-data'
 import type { PassportMetadata } from './passport-data'
 import type { Session } from './session'
+import { NetworkView } from './network-view'
 import './dive.css'
 
 type Log = { stream: string; source_at: string | null; text: string; truncated: boolean }
@@ -62,13 +63,6 @@ const bytes = (value?: number | null) => {
   while (value >= 1024 && index < units.length - 1) { value /= 1024; index++ }
   return amount(value, units[index])
 }
-function rate(last: Point | undefined, previous: Point | undefined, field: 'rx' | 'tx') {
-  if (!last?.data.source_at || !previous?.data.source_at) return missing
-  const elapsed = (Date.parse(last.data.source_at) - Date.parse(previous.data.source_at)) / 1000
-  const a = last.data[field], b = previous.data[field]
-  return elapsed > 0 && a != null && b != null && a >= b ? bytes((a - b) / elapsed) + '/s' : missing
-}
-
 function reconcile(old: Snapshot, id: string, data: Reading | undefined, problem?: string): Snapshot {
   const next = { ...old, visibility: { ...old.visibility } }
   const observed = data?.observed_ms ?? Date.now()
@@ -397,7 +391,13 @@ function ActivityExplorer({ activity, logsOnly, visibility, overview, processes 
   </section>
 }
 
-export function Dive({ id, image, settingsRequest, removed, refresh, environment }: { id: string; image: string; settingsRequest: number; removed: boolean; refresh?: number; environment: ReactNode }) {
+export const diveViews = ['Overview', 'Sessions', 'Explore', 'Permissions', 'Network', 'Monitoring'] as const
+export type DiveView = typeof diveViews[number]
+
+export function Dive({ id, image, view, onViewChange, settingsRequest, removed, refresh, environment }: {
+  id: string; image: string; view: DiveView; onViewChange: (view: DiveView) => void
+  settingsRequest: number; removed: boolean; refresh?: number; environment: ReactNode
+}) {
   const [snapshot, update] = useState(initial)
   const [live, setLive] = useState(true)
   const [gone, setGone] = useState(false)
@@ -405,20 +405,20 @@ export function Dive({ id, image, settingsRequest, removed, refresh, environment
   const [manual, requestSample] = useState(0)
   const [interval, setIntervalSeconds] = useState(10)
   const [enabled, enable] = useState({ logs: true, processes: true, metrics: true })
-  const [view, setView] = useState('Overview')
   const [explore, setExplore] = useState('Activity')
   const [monitor, setMonitor] = useState('Coverage')
   const lastSettingsRequest = useRef(settingsRequest)
   useEffect(() => {
     if (settingsRequest !== lastSettingsRequest.current) {
       lastSettingsRequest.current = settingsRequest
-      setView('Monitoring'); setMonitor('Settings')
+      onViewChange('Monitoring'); setMonitor('Settings')
     }
-  }, [settingsRequest])
+  }, [settingsRequest, onViewChange])
   const [sessions, setSessions] = useState<Session[]>([])
   const [passport, setPassport] = useState<PassportMetadata>()
   const [passportLoading, setPassportLoading] = useState(true)
   const [passportError, setPassportError] = useState('')
+  const [passportCheckedAt, setPassportCheckedAt] = useState<number>()
   useEffect(() => {
     if (removed || gone) return
     const controller = new AbortController()
@@ -440,6 +440,7 @@ export function Dive({ id, image, settingsRequest, removed, refresh, environment
         }
         setPassport(metadata)
         setSessions(parsed ? [parsed] : [])
+        setPassportCheckedAt(Date.now())
         setPassportError('')
       } catch {
         if (!controller.signal.aborted) setPassportError('Refresh failed. Previously shown data may be stale.')
@@ -502,7 +503,7 @@ export function Dive({ id, image, settingsRequest, removed, refresh, environment
   }, [id, removed, gone, collecting, enabled, interval, manual, refresh])
 
   const { overview, visibility, resources, processes, activity } = snapshot
-  const last = resources.at(-1), previous = resources.at(-2), metrics = last?.data
+  const last = resources.at(-1), metrics = last?.data
   const utilization = metrics?.memory != null && metrics.memory_limit ? metrics.memory / metrics.memory_limit * 100 : null
   const runtimeEnd = overview?.state === 'running' ? metrics?.source_at : overview?.finished_at
   const elapsed = runtimeEnd && overview?.started_at ? (Date.parse(runtimeEnd) - Date.parse(overview.started_at)) / 1000 : NaN
@@ -510,11 +511,14 @@ export function Dive({ id, image, settingsRequest, removed, refresh, environment
 
   return <div className="dive">
     <nav className="dive-controls dive-views" aria-label="Agent Profile">
-      {['Overview', 'Sessions', 'Explore', 'Permissions', 'Monitoring'].map(tab =>
-        <button key={tab} aria-pressed={view === tab} onClick={() => setView(tab)}>{tab}</button>)}
+      {diveViews.map(tab =>
+        <button key={tab} aria-pressed={view === tab} onClick={() => onViewChange(tab)}>{tab}</button>)}
     </nav>
     {view === 'Overview' && <AgentPassport overview={overview ?? passport?.container}
-      sessions={sessions} passport={passport} loading={passportLoading} error={passportError} />}
+      sessions={sessions} passport={passport} loading={passportLoading} error={passportError}
+      containerState={overview?.state} containerStarted={overview?.started_at ?? passport?.started_at} image={image}
+      containerStale={removed || gone || visibility.metadata?.status === 'Disconnected'} removed={removed || gone}
+      metadataAt={visibility.metadata?.last} sessionCheckedAt={passportCheckedAt} />}
     {(view === 'Monitoring' || removed || gone || visibility.metadata?.status === 'Disconnected') && <>
       <p className="dive-health" role="status">{removed || gone || overview?.state === 'exited' || overview?.state === 'dead'
         ? 'This container has stopped or was removed. Previously collected activity remains available.'
@@ -528,7 +532,7 @@ export function Dive({ id, image, settingsRequest, removed, refresh, environment
     {view === 'Explore' && <section><h2>Explore</h2>
       <p>Look through the agent’s actions and the information available from its environment.</p>
       <nav className="dive-controls" aria-label="Explore sections">
-        {['Activity', 'Tool calls', 'Commands', 'Files', 'Processes', 'Container logs', 'Network'].map(tab =>
+        {['Activity', 'Tool calls', 'Commands', 'Files', 'Processes', 'Container logs'].map(tab =>
           <button key={tab} aria-pressed={explore === tab} onClick={() => setExplore(tab)}>{tab}</button>)}
       </nav>
     </section>}
@@ -585,12 +589,8 @@ export function Dive({ id, image, settingsRequest, removed, refresh, environment
     </section>}
     {view === 'Explore' && explore === 'Processes' && <><p>{visibility.processes?.status ?? 'Processes not sampled'} · {time(visibility.processes?.last)}{!collecting ? ' · Historical if available' : ''}</p>
       <Processes key={overview?.started_at} rows={processes} currentSample={collecting && visibility.processes?.status === 'Sampled'} /></>}
-    {view === 'Explore' && explore === 'Network' && <section><h2>Network</h2><dl className="dive-data">
-      <dt>Mode</dt><dd>{overview?.network_mode === 'none' ? 'None · configured offline' : overview?.network_mode ?? missing}</dd>
-      <dt>Membership</dt><dd>{overview?.networks?.join(', ') || (overview?.networks ? 'None reported' : missing)}</dd>
-      <dt>Received / transmitted</dt><dd>{bytes(metrics?.rx)} / {bytes(metrics?.tx)} cumulative</dd>
-      <dt>Recent transfer rate</dt><dd>{rate(last, previous, 'rx')} received · {rate(last, previous, 'tx')} transmitted</dd>
-    </dl><p>Aggregate counters do not identify destinations or confirm individual connections.</p></section>}
+    {view === 'Network' && <NetworkView mode={overview?.network_mode} networks={overview?.networks}
+      samples={resources} status={enabled.metrics ? visibility.metrics?.status : "Disabled"} collecting={collecting}/>}
     {view === 'Monitoring' && monitor === 'Coverage' && <section><h2>Coverage</h2><ul>{(Object.keys(labels) as SourceName[]).map(source => {
       const reading = visibility[source]
       return <li key={source}><strong>{labels[source]}</strong> · {source !== 'metadata' && !enabled[source] ? 'Disabled' :
