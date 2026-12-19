@@ -307,6 +307,15 @@ fn router(app: Arc<App>) -> Router {
                 )
             }),
         )
+        .route(
+            "/assets/aquarium-scene.webp",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "image/webp")],
+                    include_bytes!("../dist/assets/aquarium-scene.webp").as_slice(),
+                )
+            }),
+        )
         .route("/api/inventory", get(inventory))
         .route("/api/runtime/{id}", get(runtime))
         .route("/api/observe/{id}", get(observe::sample))

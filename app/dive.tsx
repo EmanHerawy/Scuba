@@ -2,6 +2,7 @@ import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { AgentActivity } from './agent'
 import { AgentPassport } from './passport'
+import { AquariumView } from './aquarium'
 import { parseSession } from './session'
 import { fetchPassport } from './passport-data'
 import type { PassportMetadata } from './passport-data'
@@ -391,7 +392,7 @@ function ActivityExplorer({ activity, logsOnly, visibility, overview, processes 
   </section>
 }
 
-export const diveViews = ['Overview', 'Sessions', 'Explore', 'Permissions', 'Network', 'Monitoring'] as const
+export const diveViews = ['Overview', 'Aquarium', 'Sessions', 'Explore', 'Permissions', 'Network', 'Monitoring'] as const
 export type DiveView = typeof diveViews[number]
 
 export function Dive({ id, image, view, onViewChange, settingsRequest, removed, refresh, environment }: {
@@ -514,6 +515,7 @@ export function Dive({ id, image, view, onViewChange, settingsRequest, removed, 
       {diveViews.map(tab =>
         <button key={tab} aria-pressed={view === tab} onClick={() => onViewChange(tab)}>{tab}</button>)}
     </nav>
+    {view === 'Aquarium' && <AquariumView sessions={sessions} />}
     {view === 'Overview' && <AgentPassport overview={overview ?? passport?.container}
       sessions={sessions} passport={passport} loading={passportLoading} error={passportError}
       containerState={overview?.state} containerStarted={overview?.started_at ?? passport?.started_at} image={image}
