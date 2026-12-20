@@ -1,62 +1,93 @@
-# 🤿 Scuba
+# Scuba
 
-*Follow every move. Trace every bubble.*
+Scuba is a local browser interface for exploring coding-agent sessions and Docker containers. Browse recorded conversations and tool requests, inspect file and web activity, and view container resources and settings in one place.
 
-**What did my coding agent do while I was away?** Scuba is a local observability tool for coding agents running in Docker. Its goal is to help you follow an action from the agent’s request to the tool’s result, then check what changed on your machine.
+![Aquarium showing a coding-agent session timeline](docs/images/aquarium.png)
 
-**In development.** There is no runnable release yet. The three screens below are design concepts with illustrative data. They will be replaced with screenshots of the working app as each view becomes available.
+## Getting started
 
-## Follow a dive
+Scuba requires a local Docker engine accessible through a Unix socket, the Docker CLI, a stable Rust toolchain, and Node.js 22.12 or newer.
 
-![The Aquarium showing a trail from a file to the shell, a failed check in the activity feed and separate permission and execution times](docs/images/aquarium.png)
+From the repository root, run
 
-Imagine the fish keeps swimming between an oyster and a shell. Select the trail to find the file the agent edited and the check it ran. Open the failed check in the Inspector. In this example, the permission check took **10.090 seconds** and execution took **36 milliseconds**. The time spent checking permission alone cannot tell you who approved the action.
+```sh
+npm ci
+npm run build
+cargo run --locked
+```
 
-| Aquarium element | What to look for |
-| --- | --- |
-| Fish | The selected agent session |
-| Oyster reef | File operations reported by tools |
-| Shell | A requested command and its recorded outcome |
-| Octopus | A recorded MCP tool call |
-| Jellyfish | A recorded model interaction |
-| Bubbles and trails | Activity and its order over time. A trail alone cannot prove data transfer. |
+Open [http://127.0.0.1:4000](http://127.0.0.1:4000) in your browser. To use another port, set `SCUBA_PORT` when starting Scuba. Set it to `0` to choose an available port and use the address printed in the terminal.
 
-<details>
-<summary><strong>Tanks</strong> · Find a container by name or ID</summary>
+Scuba uses the selected Docker CLI context. You can also select a local Unix socket with `DOCKER_HOST` or choose a context with `DOCKER_CONTEXT`.
 
-![Tanks concept with Docker connection status, container search, filters and a list of running and stopped containers](docs/images/tanks.png)
+In **Tanks**, select a container and open its **Agent Passport** to browse available sessions. The [local run guide](docs/local-run.md) covers container monitoring and session navigation.
 
-Start with the containers on your local Docker engine. Check the name, image and state before diving in. A running container may have no active agent session.
+## Explore Scuba
 
-</details>
+### Tanks and View Tank
 
-<details>
-<summary><strong>Agent Passport</strong> · Review permissions and sensitive activity</summary>
+**Tanks** lists local containers. Search by name or ID, filter by state, or show containers with detected agents.
 
-![Agent Passport showing observed decisions and a sensitive file read with its contents hidden](docs/images/access.png)
+![Tanks showing running and stopped containers](docs/images/tanks.png)
 
-Follow a request to read a sensitive file. Inspect the reported decision and whether a result came back, without revealing the secret. When the source cannot identify the actor, Scuba will show that uncertainty.
+Open **View Tank** for container details. The Overview shows the environment, resource usage and access settings. Storage shows mounts, Network shows configuration and traffic counters, and Processes shows sampled processes and available container logs.
 
-</details>
+![View Tank showing environment, resources and access boundaries](docs/images/tank-details.png)
 
-## First release target
+Use **Monitoring settings** to control collection of logs, processes and metrics. Docker samples describe the whole container. Network counters do not identify individual connections or their contents.
 
-- Browse local Docker containers on an Apple Silicon Mac and inspect one at a time.
-- Follow one Claude Code session while keeping the agent’s normal terminal interface.
-- Compare reported tool calls with sampled processes, resource use and changes in an approved workspace.
-- Inspect approval sources and timing when optional local telemetry is available.
-- See which sources are missing, stale or incomplete.
+### Agent Passport
 
-## Optional approval capture
+The **Agent Passport** shows the detected agent, available profile settings and discovered sessions. Inspect settings for permissions, MCP servers, skills, plugins, instructions and hooks. Search sessions and select **Dive** to open one.
 
-[Codex approval capture](docs/approval-capture.md) explains how a stdio App Server client can record decision metadata and timing. Ordinary rollout files may omit these fields.
+![Agent Passport showing profile settings and permissions](docs/images/passport.png)
 
-## Your data and your choices
+Scuba supports Codex CLI and Claude Code session records in supported container profiles. Kimi Code can be identified, but its session format is not supported.
 
-Scuba is designed to run locally with minimal retained metadata. You choose which session and workspace to observe. A full-file snapshot can be expensive, so refresh is manual by default. Scheduled refresh requires an interval and a transfer budget.
+### Overview, Activity and Aquarium
 
-Ordinary logs and process samples can miss short-lived commands and indirect file reads. A file change alone cannot establish who made it. Network payload inspection, automatic intervention and AI analysis are outside the first release.
+- **Overview** summarizes the selected session, workspace, permissions and recent activity.
+- **Activity** groups messages and tool records by turn. Search or filter records by type, outcome, file activity and time. Expand a record to inspect its input, output and available evidence.
+- **Aquarium** presents recorded events as a timeline. Select an event to inspect it, play the journey, zoom, or follow new records. Dashed links indicate inferred relationships.
 
-## Companion project
+In Aquarium, the fish represents the session. Shells mark commands, oysters mark file requests, octopuses mark MCP requests and jellyfish mark model interactions.
 
-Fishbowl runs agents in Docker with separate profiles and workspaces. It is Scuba’s first reference environment. Scuba is designed to work independently with containers launched by other means.
+The **Inspector** shows the selected event’s overview, input, output, access and evidence.
+
+![Inspector showing a command and its recorded outcome](docs/images/inspector.png)
+
+Live updates depend on the agent writing session records. Scuba marks unavailable or partial sources where possible.
+
+### Session Insights and approvals
+
+Open **Session Insights** from Overview or Activity to review approval and timing evidence, token usage, and context and compaction records when available. Breakdowns can link to the corresponding activity.
+
+![Activity showing a recorded client approval and response time](docs/images/activity-approval.png)
+
+Approval decisions and wait times may be absent from Codex rollout files. The optional [Codex approval capture](docs/approval-capture.md) records decision metadata and client response time through a local App Server proxy. A client response does not establish whether a person answered the prompt.
+
+### File and web access
+
+**Access** groups recognizable file interactions and web requests. Expand the folder tree or open an item to review its history, evidence and reported outcome. Use **View in Activity** to open the corresponding record.
+
+![Access showing an expanded folder tree and recorded file actions](docs/images/access-folders.png)
+
+![File interaction history showing reported changes](docs/images/access.png)
+
+Web activity includes recorded searches and page requests when available. Search results are labeled separately from page-open requests. Requests inferred from commands or submitted code are marked as possible. Sensitive filename patterns help flag records for review and can miss some files.
+
+![Access showing an open request for the Wikipedia Octopus page](docs/images/web-access.png)
+
+### Instructions, capabilities and subagents
+
+Open **Data sources** to see available session sources, including instructions, skills, plugins, hooks, subagents and token usage. When a child session is available, open it or inspect its recorded result.
+
+![Data sources showing instructions, skills, plugins, hooks and an expanded subagent record](docs/images/session-sources.png)
+
+**Instructions & Memory** lets you inspect discovered instruction and memory files, review recorded interactions, and compare available Git revisions.
+
+## Data and limitations
+
+Scuba reads container metadata and available session files through Docker. Observations are kept in browser memory. Session records, process snapshots and log windows may be incomplete. A profile can be shared across container runs, so a session file may not be associated with the current run.
+
+Scuba is an inspection tool and does not enforce agent permissions. Secret masking covers recognizable patterns and may miss private data. Avoid monitoring workloads whose output must remain private.
