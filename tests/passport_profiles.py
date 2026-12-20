@@ -148,10 +148,14 @@ def main():
             try:
                 with scuba("unix://" + socket) as (_, request):
                     inventory = request("/api/inventory")["containers"][0]
-                    assert engine.archives == [], "inventory read private files"
+                    assert "discovery" not in inventory and engine.archives == [], "inventory read private files"
+                    discovery = request("/api/tanks/" + FIRST + "/discovery?engine=fixture-engine")
+                    assert discovery["targets"] == [{"agent": "claude", "evidence": "Entrypoint"}]
+                    checked = request("/api/tanks/" + FIRST + "/check?engine=fixture-engine")
+                    assert len(checked["targets"]) == 2 and engine.archives == []
                     base = "/api/passport/" + FIRST + "/auto?"
                     def profile(agent, user):
-                        return request(base + urllib.parse.urlencode({"agent": agent, "profile": user, "catalog": "true"}))
+                        return request(base + urllib.parse.urlencode({"agent": agent, "profile": user, "engine": "fixture-engine", "catalog": "true"}))
                     ambiguous = request(base + "agent=codex&catalog=true")
                     assert ambiguous["session_status"] == "selection_required"
                     assert ambiguous["profile_options"] == ["1001", "1002"]

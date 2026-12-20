@@ -148,6 +148,29 @@ async fn process_agents(docker: &Docker, id: &str) -> Option<Vec<Agent>> {
     Some(agents)
 }
 
+// Associate a harness with the accounts observed in Docker's process list.
+pub(crate) async fn profile_users(docker: &Docker, id: &str, agent: Agent) -> Option<Vec<String>> {
+    use super::observe::{Source, processes};
+    let Source::Available(rows) = processes(docker, id).await else {
+        return None;
+    };
+    let mut users = BTreeSet::new();
+    for row in rows {
+        if agent_name(&row.name) == Some(agent) {
+            if let Some(user) = row.user {
+                users.insert(user);
+            }
+        }
+    }
+    Some(users.into_iter().collect())
+}
+
+pub(crate) async fn checked_process_agent(docker: &Docker, id: &str, agent: Agent) -> bool {
+    process_agents(docker, id)
+        .await
+        .is_some_and(|agents| agents.contains(&agent))
+}
+
 pub(crate) async fn check(
     State(app): State<Arc<App>>,
     Path(id): Path<String>,

@@ -276,7 +276,7 @@ pub(crate) struct Process {
     pub(crate) name: String,
     state: Option<String>,
     started: Option<String>,
-    user: Option<String>,
+    pub(crate) user: Option<String>,
 }
 
 fn parse_processes(titles: &[String], rows: Vec<Vec<String>>) -> Option<Vec<Process>> {

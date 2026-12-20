@@ -91,39 +91,6 @@ pub(crate) struct Passport {
     session_text: Option<String>,
 }
 
-// Read command names and users without collecting process arguments.
-async fn observed_agents(docker: &Docker, id: &str) -> Option<Vec<(Agent, Option<String>)>> {
-    use bollard::query_parameters::TopOptionsBuilder;
-    let options = TopOptionsBuilder::default()
-        .ps_args("-eo pid,user,comm")
-        .build();
-    let top = docker.top_processes(id, Some(options)).await.ok()?;
-    let titles = top.titles?;
-    let command = titles.iter().position(|s| s == "COMMAND" || s == "COMM")?;
-    let user = titles.iter().position(|s| s == "USER" || s == "UID")?;
-    let rows = top.processes?;
-    if rows.len() > 512 {
-        return None;
-    }
-    Some(
-        rows.into_iter()
-            .filter_map(|row| {
-                let agent = agent_name(row.get(command)?)?;
-                let user = row
-                    .get(user)
-                    .filter(|s| {
-                        !s.is_empty()
-                            && s.len() <= 64
-                            && s.bytes()
-                                .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))
-                    })
-                    .cloned();
-                Some((agent, user))
-            })
-            .collect(),
-    )
-}
-
 fn valid_path(path: &str) -> bool {
     if path.len() > 1024 || path.chars().any(|c| c.is_control() || c == '\\') {
         return false;
@@ -657,12 +624,7 @@ pub(crate) async fn auto(
     let docker = connect(app.endpoint.as_deref().map_err(|error| *error)?)?;
     tokio::time::timeout(Duration::from_secs(20), async move {
         let docker = docker.negotiate_version().await.map_err(failure)?;
-        if let Some(expected) = query.engine.as_deref() {
-            let info = docker.info().await.map_err(failure)?;
-            if info.id.as_deref() != Some(expected) {
-                return Err(Failure::Unavailable);
-            }
-        }
+        super::verify_engine(&docker, query.engine.as_deref()).await?;
         let detail = docker
             .inspect_container(
                 &id,
@@ -680,20 +642,22 @@ pub(crate) async fn auto(
             .and_then(|e| e.first())
             .and_then(|s| agent_name(s));
         let hint = image.as_deref().and_then(image_agent);
-        let processes = observed_agents(&docker, &id).await.unwrap_or_default();
-        if query
-            .agent
-            .is_some_and(|a| Some(a) != entry && !processes.iter().any(|(seen, _)| *seen == a))
-        {
+        // An image name is a hint and cannot select a profile.
+        let requested = query.agent;
+        let process_match = if requested.is_some() && requested != entry {
+            let selected = requested.unwrap();
+            super::tanks::checked_process_agent(&docker, &id, selected).await
+        } else {
+            false
+        };
+        if requested.is_some() && requested != entry && !process_match {
             return Err(Failure::Unavailable);
         }
-        let agent = query.agent.or(entry);
-        let source = if agent.is_some() && agent == entry {
-            Some("Container entrypoint")
-        } else if agent.is_some() {
+        let agent = requested.or(entry);
+        let source = if process_match {
             Some("Process seen")
-        } else if hint.is_some() {
-            Some("Configured image")
+        } else if entry.is_some() {
+            Some("Container entrypoint")
         } else {
             None
         };
@@ -734,15 +698,7 @@ pub(crate) async fn auto(
             result.session_status = "not_running";
             return Ok(Json(result).into_response());
         }
-        let users = Some(
-            processes
-                .iter()
-                .filter(|(seen, _)| *seen == agent)
-                .filter_map(|(_, user)| user.clone())
-                .collect::<std::collections::BTreeSet<_>>()
-                .into_iter()
-                .collect::<Vec<_>>(),
-        );
+        let users = super::tanks::profile_users(&docker, &id, agent).await;
         let configured = config
             .and_then(|c| c.user.as_deref())
             .and_then(|s| s.split(':').next())
@@ -1100,21 +1056,18 @@ pub(crate) async fn memory(
             .and_then(|c| c.entrypoint.as_ref())
             .and_then(|e| e.first())
             .and_then(|s| agent_name(s));
-        let processes = observed_agents(&docker, &id).await.unwrap_or_default();
-        if entry != Some(query.agent) && !processes.iter().any(|(agent, _)| *agent == query.agent) {
+        if entry != Some(query.agent)
+            && !super::tanks::checked_process_agent(&docker, &id, query.agent).await
+        {
             return Err(Failure::Unavailable);
         }
         let configured = config
             .and_then(|c| c.user.as_deref())
             .and_then(|s| s.split(':').next())
             .filter(|s| !s.is_empty());
-        let mut users: Vec<String> = processes
-            .iter()
-            .filter(|(agent, _)| *agent == query.agent)
-            .filter_map(|(_, user)| user.clone())
-            .collect::<std::collections::BTreeSet<_>>()
-            .into_iter()
-            .collect();
+        let mut users = super::tanks::profile_users(&docker, &id, query.agent)
+            .await
+            .unwrap_or_default();
         if users.is_empty() {
             if let Some(user) = configured {
                 users.push(user.to_owned());
