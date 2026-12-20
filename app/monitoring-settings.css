@@ -1,0 +1,23 @@
+dialog.monitor-settings-dialog {
+  position: fixed; inset: 0; margin: auto; width: min(460px, calc(100vw - 24px)); max-width: calc(100vw - 24px);
+  max-height: 88dvh; padding: 0; border: 1px solid #456374; border-radius: 14px;
+  background: #102733; color: #f9ecdc; overflow: auto; box-shadow: 0 24px 80px #06141c99;
+}
+dialog.monitor-settings-dialog::backdrop { background: #06141cb8; }
+html:has(dialog.monitor-settings-dialog[open]) { overflow: hidden; }
+.monitor-settings-content { display: grid; gap: 14px; padding: 20px; }
+.monitor-settings-content header, .monitor-settings-content footer { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.monitor-settings-content footer { justify-content: end; }
+.monitor-settings-content h2 { margin: 2px 0 0; font-size: 1.35rem; }
+.monitor-settings-content fieldset { display: grid; gap: 8px; border: 1px solid #385568; border-radius: 8px; padding: 10px 12px; }
+.monitor-settings-content legend, .monitor-settings-content p { color: #b7cbd6; font-size: .8rem; }
+.monitor-settings-content p { margin: 0; }
+.monitor-settings-check { display: flex; align-items: center; gap: 8px; }
+.monitor-settings-check input { width: 16px; height: 16px; min-height: 0; }
+.monitor-settings-interval { display: grid; gap: 6px; font-size: .85rem; }
+.monitor-settings-content button { border: 1px solid #456374; border-radius: 7px; background: #17333d; color: #a0ecd9; padding: 6px 12px; }
+.monitor-settings-content :focus-visible { outline: 2px solid #ffd080; outline-offset: 2px; }
+@media (max-width: 520px) {
+  dialog.monitor-settings-dialog { width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh; margin: 0; border: 0; border-radius: 0; }
+  .monitor-settings-content { padding: 16px; }
+}

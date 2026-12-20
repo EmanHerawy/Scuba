@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { MonitoringSettingsDialog } from './monitoring-settings'
 import type { ReactNode } from 'react'
 import { AgentActivity } from './agent'
 import { AgentPassport } from './passport'
@@ -411,13 +412,14 @@ export function Dive({ id, image, view, onViewChange, settingsRequest, removed, 
   const [enabled, enable] = useState({ logs: true, processes: true, metrics: true })
   const [explore, setExplore] = useState('Activity')
   const [monitor, setMonitor] = useState('Coverage')
+  const [settingsOpen, setSettingsOpen] = useState(false)
   const lastSettingsRequest = useRef(settingsRequest)
   useEffect(() => {
     if (settingsRequest !== lastSettingsRequest.current) {
       lastSettingsRequest.current = settingsRequest
-      onViewChange('Monitoring'); setMonitor('Settings')
+      setSettingsOpen(true)
     }
-  }, [settingsRequest, onViewChange])
+  }, [settingsRequest])
   const [selection, setSelection] = useState<string | null>(null)
   const [loadedSession, setLoadedSession] = useState<{ key: string; session: Session }>()
   const [passport, setPassport] = useState<PassportMetadata>()
@@ -606,6 +608,9 @@ export function Dive({ id, image, view, onViewChange, settingsRequest, removed, 
   const uptime = Number.isFinite(elapsed) && elapsed >= 0 ? Math.floor(elapsed) : null
 
   return <div className="dive">
+    {settingsOpen && <MonitoringSettingsDialog live={live} onLiveChange={setLive}
+      sources={enabled} onSourcesChange={enable} interval={interval} onIntervalChange={setIntervalSeconds}
+      onClose={() => setSettingsOpen(false)}/>}
     {view !== 'Overview' && <nav className="dive-controls dive-views" aria-label="Agent views">
       {diveViews.map(tab =>
         <button key={tab} aria-pressed={view === tab} onClick={() => onViewChange(tab)}>{tab === 'Overview' ? 'Agent Passport' : tab}</button>)}
