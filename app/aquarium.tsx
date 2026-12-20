@@ -20,7 +20,7 @@ const date = (at: number) => new Date(at).toLocaleString()
 const names: Record<ActivityType, string> = {
   read: 'File read request', change: 'File change request', command: 'Command request',
   mcp: 'MCP tool request', assistant: 'Model interaction', user: 'User message',
-  discovery: 'Tool search', web: 'Web tool request', tool: 'Tool request'
+  discovery: 'Tool search', subagent: 'Subagent operation', web: 'Web tool request', tool: 'Tool request'
 }
 const creatures: Partial<Record<ActivityType, string>> = {
   read: 'oyster', change: 'oyster', command: 'shell', mcp: 'octopus', assistant: 'jellyfish'

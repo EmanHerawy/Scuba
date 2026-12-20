@@ -1,3 +1,4 @@
+import type { ApprovalCapture } from './approval-capture.ts'
 export type Harness = 'codex' | 'claude' | 'kimi'
 export type Candidate = { agent: Harness; user: string | null; evidence: string }
 export type Discovery = { candidates: Candidate[]; hint: Harness | null; checked: boolean }
@@ -34,6 +35,8 @@ export type PassportResponse = {
   session_count: number; session_files: SessionFile[]
   session_key: string | null; session_modified_ms: number | null; session_during_run: boolean | null
   session_limited: boolean; session_text: string | null
+  approval_records?: ApprovalCapture[]
+  approval_capture_status?: 'complete' | 'partial' | 'not_recorded' | 'unavailable' | null
 }
 export type PassportMetadata = Omit<PassportResponse, 'session_text'> & { parseError?: boolean }
 

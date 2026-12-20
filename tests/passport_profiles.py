@@ -8,6 +8,7 @@ import threading
 import urllib.parse
 import urllib.request
 import urllib.error
+import uuid
 
 from local_smoke import DockerHandler, Engine, FIRST, row, scuba
 
@@ -42,6 +43,11 @@ FILES = {
 ALIAS_SESSION = "/home/agent/.codex/sessions/rollout-" + UUID + ".jsonl"
 FILES[ALIAS_SESSION] = FILES[CODEX]
 FILES["/home/agent/.codex/config.toml"] = 'approval_policy = "on-request"\n'
+CAPTURE = "/home/other/.codex/scuba-approvals/" + UUID + ".jsonl"
+CAPTURE_RECORD = {"captureId": UUID, "threadId": UUID, "method": "item/commandExecution/requestApproval",
+                  "requestedAt": 1800000000000, "respondedAt": 1800000000123, "itemId": "cmd_1", "decision": "accept", "waitMs": 123,
+                  "privatePrompt": "secret-canary"}
+FILES[CAPTURE] = json.dumps(CAPTURE_RECORD) + "\n" + json.dumps({**CAPTURE_RECORD, "threadId": "bad"}) + "\n"
 
 class ProfileEngine(Engine):
     alias_home = False
@@ -49,6 +55,8 @@ class ProfileEngine(Engine):
     archives = []
     execs = {}
     bad_rules = False
+    large_capture = False
+    tail_reads = 0
 
 
 class Handler(DockerHandler):
@@ -76,6 +84,9 @@ class Handler(DockerHandler):
                 self.reply(404, {"message": "missing"})
                 return
             value = FILES[selected]
+            if selected == CAPTURE and self.server.large_capture:
+                value = "".join(json.dumps({**CAPTURE_RECORD, "captureId": str(uuid.UUID(int=i + 1)),
+                                          "padding": "x" * 240}) + "\n" for i in range(800))
             if selected == "/etc/passwd" and self.server.alias_home:
                 value = value.replace("agent:x:1000:1000::/home/agent", "node:x:1000:1000::/home/node")
             if self.server.bad_rules and selected.endswith(".rules"):
@@ -91,7 +102,10 @@ class Handler(DockerHandler):
             self.send_header("Content-Type", "application/x-tar")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
-            self.wfile.write(body)
+            try:
+                self.wfile.write(body)
+            except (BrokenPipeError, ConnectionResetError):
+                pass  # The bounded reader closes oversized archives after the prefix.
         else:
             super().do_GET()
 
@@ -100,12 +114,25 @@ class Handler(DockerHandler):
         body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
         if path.endswith("/containers/" + FIRST + "/exec"):
             cmd = json.loads(body)["Cmd"]
-            assert cmd[0] in ("/usr/bin/find", "/usr/bin/stat")
+            assert cmd[0] in ("/usr/bin/find", "/usr/bin/stat", "/usr/bin/tail")
             key = str(len(self.server.execs))
             self.server.execs[key] = cmd
             self.reply(201, {"Id": key})
         elif re.search(r"/exec/[^/]+/start$", path):
             cmd = self.server.execs[path.split("/")[-2]]
+            if cmd[0] == "/usr/bin/tail":
+                assert cmd[1:] == ["-c", str(192 * 1024), CAPTURE]
+                self.server.tail_reads += 1
+                data = "".join(json.dumps({**CAPTURE_RECORD, "captureId": str(uuid.UUID(int=i + 1)),
+                                          "padding": "x" * 240}) + "\n" for i in range(800)).encode()[-192 * 1024:]
+                self.send_response(101, "Switching Protocols")
+                self.send_header("Connection", "Upgrade")
+                self.send_header("Upgrade", "tcp")
+                self.end_headers()
+                self.wfile.write(b"\x01\x00\x00\x00" + len(data).to_bytes(4, "big") + data)
+                self.wfile.flush()
+                self.close_connection = True
+                return
             if cmd[0] == "/usr/bin/stat":
                 assert cmd[1:4] == ["-c", "%u %F", "--"] and cmd[4] == "/home/agent"
                 data = (b"2000 directory\n" if self.server.wrong_owner else b"1000 directory\n")
@@ -187,6 +214,29 @@ def main():
                     assert "allow" not in settings and "deny" not in settings
                     assert codex["session_files"][0]["workspace"] == "/other"
                     assert "secret-canary" not in json.dumps(codex)
+                    assert CAPTURE not in engine.archives, "catalog must not read approval captures"
+                    selected = request(base + "agent=codex&profile=1001&engine=fixture-engine&settings=false")
+                    assert len(selected["approval_records"]) == 1
+                    assert selected["approval_records"][0]["waitMs"] == 123
+                    assert selected["approval_capture_status"] == "partial", "invalid records must be reported"
+                    original_capture = FILES[CAPTURE]
+                    FILES[CAPTURE] = json.dumps(CAPTURE_RECORD) + "\n"
+                    clean = request(base + "agent=codex&profile=1001&engine=fixture-engine&settings=false")
+                    assert clean["approval_capture_status"] == "complete"
+                    saved = FILES.pop(CAPTURE)
+                    missing = request(base + "agent=codex&profile=1001&engine=fixture-engine&settings=false")
+                    assert missing["approval_capture_status"] == "not_recorded"
+                    FILES[CAPTURE] = saved
+                    FILES[CAPTURE] = original_capture
+                    assert "secret-canary" not in json.dumps(selected["approval_records"])
+                    assert CAPTURE in engine.archives
+                    engine.large_capture = True
+                    large = request(base + "agent=codex&profile=1001&engine=fixture-engine&settings=false")
+                    assert large["approval_capture_status"] == "partial"
+                    ids = {r["captureId"] for r in large["approval_records"]}
+                    assert str(uuid.UUID(int=1)) in ids and str(uuid.UUID(int=800)) in ids
+                    assert engine.tail_reads == 1
+                    engine.large_capture = False
                     engine.bad_rules = True
                     codex = profile("codex", "1001")
                     rules = next(s for s in codex["settings"] if s["key"] == "rules")

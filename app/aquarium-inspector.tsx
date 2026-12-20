@@ -4,6 +4,7 @@ import type { AquariumNode } from './aquarium-layout'
 import { activityPreview, activityStatus, activityTitle } from './activity-presentation'
 import { sensitiveReasonLabels } from './access'
 import { displayText, sensitiveInput } from './tool-record'
+import { timings } from './session-activity-data.ts'
 
 const stamp = (at?: number) => at != null && Number.isFinite(at) ? new Date(at).toLocaleString(undefined, { timeZoneName: 'short' }) : 'Unavailable'
 const safe = (text?: string) => !text ? 'Unavailable' : sensitiveInput(text) ? '[Content hidden]' : displayText(text)
@@ -11,8 +12,7 @@ const safe = (text?: string) => !text ? 'Unavailable' : sensitiveInput(text) ? '
 export function evidenceIntervals(e: ApprovalEvidence) {
   const delta = (a?: number, b?: number) => e.clock && a != null && b != null &&
     Number.isFinite(a) && Number.isFinite(b) && b >= a ? b - a : undefined
-  return { check: delta(e.checkAt, e.decisionAt), wait: delta(e.waitAt, e.waitEndedAt), execution: delta(e.executionAt, e.finishedAt),
-    total: delta(e.requestAt, e.finishedAt) }
+  return { check: delta(e.checkAt, e.decisionAt), wait: e.clientWaitMs ?? delta(e.waitAt, e.waitEndedAt), execution: delta(e.executionAt, e.finishedAt) }
 }
 const duration = (ms?: number) => ms == null ? 'Unavailable' : ms >= 1000 ? (ms / 1000).toFixed(3) + ' s' : ms + ' ms'
 
@@ -88,14 +88,13 @@ export function AquariumInspector({ event, node, onClose }: { event?: AgentEvent
               ['Execution finished', evidence.finishedAt]] as const).map(([label, at]) =>
                 at != null && <InspectorFact key={label} label={label}>{stamp(at)}</InspectorFact>)}
             <InspectorFact label="Permission check">{duration(times?.check)}</InspectorFact>
-            {times?.wait != null && <InspectorFact label="User wait">{duration(times.wait)}</InspectorFact>}
+            {times?.wait != null && <InspectorFact label={evidence.actor === 'App Server client' ? 'Client response' : 'User wait'}>{duration(times.wait)}</InspectorFact>}
             <InspectorFact label="Execution">{duration(times?.execution)}</InspectorFact>
-            <InspectorFact label="Total">{duration(times?.total)}</InspectorFact>
+            <InspectorFact label="Request to result">{duration(timings(event).total)}</InspectorFact>
           </dl>
           <p>Source · {evidence.source ?? 'Unavailable'}</p>
         </> : <><p>Approval history unavailable.</p>
-          {event.completedAt != null && event.completedAt >= event.at &&
-            <p>Request to result · {duration(event.completedAt - event.at)}</p>}</>}
+          {timings(event).total != null && <p>Request to result · {duration(timings(event).total)}</p>}</>}
         <p>Recorded outcomes and permission decisions are separate.</p>
       </>}
     </>}
@@ -120,7 +119,7 @@ export function AquariumActivity({ events, selectedKey, onSelect, onAll, allOpen
   const picked = ordered.find(event => event.key === selectedKey)
   const visible = picked && !tail.includes(picked) ? [...tail.slice(0, -1), picked].sort((a,b) => a.at - b.at || a.key - b.key) : tail
   const approval = visible.some(event => event.approvalEvidence)
-  const timing = visible.some(event => event.completedAt != null)
+  const timing = visible.some(event => timings(event).total != null)
   return <section className="aq-activity" aria-label="Session activity">
     <header><h3>Activity</h3><button onClick={onAll}>{allOpen ? 'Close full activity' : 'View all activity'}</button></header>
     <div className="aq-activity-list" ref={list}>
@@ -130,7 +129,7 @@ export function AquariumActivity({ events, selectedKey, onSelect, onAll, allOpen
         <time>{new Date(event.at).toLocaleTimeString()}</time><strong>{activityTitle(event)}
           <small>{safe(activityPreview(event))}</small></strong>
         {approval && <span>{event.approvalEvidence?.decision ?? 'Unknown'}</span>}
-        {timing && <span>{event.completedAt != null && event.completedAt >= event.at ? duration(event.completedAt - event.at) : '—'}</span>}
+        {timing && <span>{duration(timings(event).total)}</span>}
         <span>{activityStatus(event) ?? 'Message recorded'}</span><span aria-hidden="true">›</span>
       </button>)}
       {!visible.length && <p>No recorded activity.</p>}

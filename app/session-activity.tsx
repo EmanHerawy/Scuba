@@ -16,7 +16,7 @@ import './detail-modal.css'
 type Filters = { keys?: number[]; query: string; type: ActivityType | 'all'; category: string[]; result: Outcome | 'all'; decision: Decision | 'all'; metric?: Metric; paired?: boolean; grantId?: string; actor?: string; method?: string; scope?: string; lifetime?: string; check?: string; execution?: string; tool: string; time: string; file: string }
 const initial: Filters = { query: '', type: 'all', category: ['user', 'assistant', 'tools'], result: 'all', decision: 'all', tool: '', time: 'all', file: '' }
 const metrics: { key: Metric; label: string }[] = [
-  { key: 'check', label: 'Permission checks' }, { key: 'response', label: 'User response' },
+  { key: 'check', label: 'Permission checks' }, { key: 'response', label: 'Approval response' },
   { key: 'execution', label: 'Execution' }, { key: 'total', label: 'Request to result' }
 ]
 const clock = (at: number) => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
@@ -53,8 +53,8 @@ function Operation({ event: e, locate, related, initialTab, original, reused }: 
   const p = evidenceOf(e), times = timings(e)
   const extra = e as unknown as { mcp?: { server: string; tool: string; durationMs?: number }; search?: { names?: string[]; definitions?: number; standalone?: boolean } }
   const rows: [string, number][] = []
-  for (const [label, at] of [['Request recorded', e.at], ['Check started', p?.checkAt], ['Prompt presented', p?.waitAt],
-    ['User response', p?.waitEndedAt], ['Check resolved', p?.checkResolvedAt], ['Execution started', p?.executionAt],
+  for (const [label, at] of [[e.requestAt != null ? 'Request recorded' : 'Record observed', e.requestAt ?? e.at], ['Check started', p?.checkAt], ['Prompt presented', p?.waitAt],
+    ['Response recorded', p?.waitEndedAt ?? p?.decisionAt], ['Check resolved', p?.checkResolvedAt], ['Execution started', p?.executionAt],
     ['Execution finished', p?.finishedAt], ['Result recorded', e.completedAt]] as [string, number | undefined][]) {
     if (at != null && Number.isFinite(at)) rows.push([label, at])
   }
@@ -93,9 +93,14 @@ function Operation({ event: e, locate, related, initialTab, original, reused }: 
         {([['Decision', p.decision], ['Actor', p.actor], ['Method', p.method], ['Applies to', p.scope],
           ['Lifetime', p.lifetime], ['Rule', p.rule], ['Source', p.source]] as [string, string | undefined][])
           .filter(([, value]) => value).map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
-      </dl> : <p>{e.escalationRequested ? 'Sandbox escalation requested. ' : ''}Approval history unavailable for this operation.</p>)}
+      </dl> : <p>{e.escalationRequested ? 'Sandbox escalation requested. ' : ''}Decision source not recorded. Wait duration unavailable.</p>)}
       {tab === 'Approval' && p?.prompts?.length ? <ul>{p.prompts.map((prompt, i) =>
         <li key={i}>Prompt · {new Date(prompt.presentedAt).toLocaleString()} · {new Date(prompt.respondedAt).toLocaleString()}</li>)}</ul> : null}
+      {tab === 'Approval' && e.approvalHistory?.length ? <ul>{e.approvalHistory.map((a, i) => <li key={i}>
+        {a.captureDecision} · {a.requestAt != null ? new Date(a.requestAt).toLocaleString() : 'Time unavailable'} · {a.clientWaitMs != null
+          ? 'Client request to response ' + formatDuration(a.clientWaitMs) : 'Response duration unavailable'}</li>)}</ul> : null}
+      {tab === 'Details' && e.collaboration && <ul>{e.collaboration.receivers.map(r => <li key={r.id}>{r.id} · {r.status.replaceAll('_', ' ')}
+        {r.result && <pre>{r.result}</pre>}</li>)}</ul>}
       {tab === 'Approval' && <div className="sa-links">
         {original && <button onClick={original}>View original approval</button>}
         {reused && <button onClick={reused}>View operations using this grant</button>}
@@ -234,6 +239,7 @@ export function SessionActivity({ session, checkedAt, watching, onRefresh, onAqu
       })}
     </div>
     {!evidence && <p className="sa-note">Approval history unavailable in these records.</p>}
+    {session.approvalCaptureStatus === 'partial' && <p className="sa-note" role="status">Approval capture is partial. A pending request may have been resolved in an omitted part of the log.</p>}
     <div className="sa-search"><input type="search" aria-label="Search messages, commands, tools and results" placeholder="Search messages, commands, tools and results"
       value={filters.query} onChange={e => update({ query: e.target.value })}/>
       <button aria-expanded={filterOpen} onClick={() => setFilterOpen(!filterOpen)}>Filters</button>

@@ -1,3 +1,4 @@
+mod approval_capture;
 mod observe;
 mod passport;
 mod passport_settings;

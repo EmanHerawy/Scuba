@@ -15,19 +15,25 @@ import type { McpEvidence } from './mcp-record.ts'
 import { searchRecord, searchRequest, searchResult, codeSearchResult } from './tool-search-record.ts'
 import type { ToolSearchEvidence } from './tool-search-record.ts'
 import { applyRuntimeItem } from './runtime-records.ts'
+import { collaborationChildren, collaborationItem, mergeChildState, parentThread, selectedSkills } from './session-runtime-evidence.ts'
+import type { ChildState, Collaboration, SkillActivation } from './session-runtime-evidence.ts'
+import type { ApprovalCapture } from './approval-capture.ts'
 
 export type ApprovalEvidence = {
-  decision: 'Approved' | 'Denied' | 'Pending' | 'Blocked'; actor?: string; method?: string
+  decision: 'Approved' | 'Denied' | 'Pending' | 'Blocked' | 'Cancelled' | 'Unknown' | 'No grant'; actor?: string; method?: string
   scope?: string; lifetime?: string; rule?: string; source?: string
   requestAt?: number; checkAt?: number; decisionAt?: number; waitAt?: number; waitEndedAt?: number
   executionAt?: number; finishedAt?: number
   clock?: string
+  clientWaitMs?: number; captureDecision?: string
 }
 export type AgentEvent = {
   key: number; at: number; sourceId?: string; kind: 'User request' | 'Assistant response' | 'Tool call' | 'Command'
-  title: string; input: string; result?: string; completedAt?: number; exit?: number; execution?: boolean
+  title: string; input: string; result?: string; requestAt?: number; completedAt?: number; exit?: number; execution?: boolean
   commandStatus?: 'declined'; escalationRequested?: boolean
-  runtimeRecord?: 'command' | 'file-change'; fileChangeStatus?: 'completed' | 'failed' | 'declined' | 'unknown'
+  runtimeRecord?: 'command' | 'file-change' | 'collaboration'; fileChangeStatus?: 'completed' | 'failed' | 'declined' | 'unknown'
+  runtimeItemId?: string; collaboration?: Collaboration
+  approvalHistory?: ApprovalEvidence[]
   fileTargets?: FileTarget[]; webTargets?: Destination[]
   approvalEvidence?: ApprovalEvidence; parentKey?: number; access?: FileAccess[]; failed?: boolean; commandHint?: string; steps?: ToolStep[]; codeMode?: boolean; printsExit?: ExitPrint; reportedByCode?: boolean; mcp?: McpEvidence; search?: ToolSearchEvidence
 }
@@ -35,6 +41,10 @@ export type Session = {
   instructionLoads?: LoadEvidence[]; insights?: SessionInsightsData; id: string; provider: 'Codex CLI' | 'Claude Code'; started?: number; mode?: string; model: string; cwd: string; version: string
   approvalPolicy: string; approvalDetails?: string[]; sandbox: string; agentNetwork?: string; events: AgentEvent[]; timelineEvents?: AgentEvent[]; limited: boolean
   observability?: SessionObservability
+  parentThreadId?: string; skillActivations?: SkillActivation[]
+  childStates?: ChildState[]; collaborationLaunches?: number
+  approvalCaptures?: ApprovalCapture[]; unlinkedApprovals?: ApprovalCapture[]
+  approvalCaptureStatus?: 'complete' | 'partial' | 'not_recorded' | 'unavailable' | null
   firstEventAt?: number; lastEventAt?: number; settingsAt?: number
   summary?: { requests: number; results: number; errors: number; unknown: number; user: number; assistant: number; changes: number }
 }
@@ -120,6 +130,9 @@ export function parseSession(text: string): Session {
   const searchItems = new Set<string>()
   const messages = new Set<string>()
   const runtimeItems = new Set<string>()
+  const collaborationItems = new Map<string, AgentEvent>()
+  const collaborationTimes = new Map<string, number>()
+  const selectedSkillKeys = new Set<string>()
   let workspaceRoot: string | undefined
   let ordinal = 0
   for (const line of text.split('\n')) {
@@ -140,6 +153,7 @@ export function parseSession(text: string): Session {
         throw new Error('The file has no supported Codex session identity.')
       }
       session.id = payload.id
+      session.parentThreadId = parentThread(payload)
       session.version = safe(payload.cli_version)
       session.cwd = safe(payload.cwd)
       workspaceRoot = recordedRoot(payload.cwd)
@@ -148,6 +162,15 @@ export function parseSession(text: string): Session {
       continue
     }
     if (!session.id || !Number.isFinite(at)) continue
+    if (row.type === 'response_item') {
+      for (const skill of selectedSkills(payload, at)) {
+        const key = skill.path + ':' + at
+        if (!selectedSkillKeys.has(key) && selectedSkillKeys.size < 300) {
+          selectedSkillKeys.add(key)
+          ;(session.skillActivations ??= []).push(skill)
+        }
+      }
+    }
     insights.codex(ordinal, at, row.type, payload, session.id)
     loads.codex(ordinal, at, row.type, payload)
     if (row.type === 'turn_context') {
@@ -178,6 +201,7 @@ export function parseSession(text: string): Session {
         session.events.push(event)
         if (id) webCalls.set(id, event)
       }
+      if (payload.status === 'in_progress' || payload.status === 'searching') event.requestAt ??= at
       if (!event.webTargets?.length) {
         const targets = webCallTargets(action)
         if (targets.length) event.webTargets = targets
@@ -201,6 +225,7 @@ export function parseSession(text: string): Session {
           session.events.push(target)
         }
         if (search.callId) target.sourceId = 'codex-search:' + search.callId
+        target.requestAt ??= at
         searchRequest(target, payload, search.execution)
         if (search.callId) searchCalls.set(search.callId, target)
       } else {
@@ -231,11 +256,31 @@ export function parseSession(text: string): Session {
         session.events.push(target)
       }
       if (!existing || existing === target) target.sourceId = 'codex-call:' + mcp.id
+      target.runtimeItemId = mcp.id
+      if (payload.type === 'item_started' || payload.type === 'mcp_tool_call_begin') target.requestAt ??= at
       mcpCalls.set(mcp.id, target)
       if (!existing) calls.set(mcp.id, target)
       applyMcpRecord(target, mcp, at)
     }
     const item = row.type === 'event_msg' && payload.type === 'item_completed' ? record(payload.item) : {}
+    const collaboration = collaborationItem(item, session.id)
+    if (collaboration && typeof item.id === 'string' && /^[\w.-]{1,256}$/.test(item.id)) {
+      const prior = collaborationItems.get(item.id)
+      if (prior?.collaboration && at >= (collaborationTimes.get(item.id) ?? prior.at) && prior.collaboration.tool === collaboration.tool) {
+        const previous = new Map(prior.collaboration.receivers.map(r => [r.id, r]))
+        for (const r of collaboration.receivers) {
+          const p = previous.get(r.id)
+          previous.set(r.id, p ? mergeChildState(p, r, collaboration.tool) : r)
+        }
+        prior.collaboration = { ...collaboration, receivers: [...previous.values()] }
+        collaborationTimes.set(item.id, at); prior.completedAt = at
+      } else if (!prior) {
+        const event: AgentEvent = { key: ordinal, at, completedAt: at, sourceId: 'codex-collab:' + item.id,
+          kind: 'Tool call', title: 'Subagent ' + collaboration.tool, input: '', runtimeRecord: 'collaboration', collaboration }
+        collaborationItems.set(item.id, event); collaborationTimes.set(item.id, at); session.events.push(event)
+      }
+      continue
+    }
     if ((item.type === 'UserMessage' || item.type === 'AgentMessage') && typeof item.id === 'string' && !messages.has(item.id) && Array.isArray(item.content)) {
       messages.add(item.id)
       const kind = item.type === 'UserMessage' ? 'User request' : 'Assistant response'
@@ -267,7 +312,7 @@ export function parseSession(text: string): Session {
       const title = codeMode ? 'Code-mode request' : name
       const request: AgentEvent = { key: ordinal, sourceId: 'codex-call:' + call, kind: command ? 'Command' : 'Tool call', title,
         input: hidden ? '[content hidden]' : codeMode ? '[Code-mode source hidden]' : displayText(typeof raw === 'string' ? raw : JSON.stringify(raw ?? {})),
-        at, steps, ...(targets.length ? { fileTargets: targets } : {}),
+        at, requestAt: at, steps, ...(targets.length ? { fileTargets: targets } : {}),
         ...(destinations.length ? { webTargets: destinations } : {}), ...(codeMode ? { codeMode: true, printsExit: printsCommandExit(raw as string) } : {}), ...(access.length ? { access } : {}),
         ...(shellHint(name, raw) ? { commandHint: shellHint(name, raw) } : {}) }
       let args: Record<string, unknown> = {}
@@ -305,6 +350,9 @@ export function parseSession(text: string): Session {
   if (!session.id) throw new Error('The file has no supported Codex session identity.')
   session.instructionLoads = loads.loads
   session.insights = insights.finish()
+  // Preserve relationships from the parsed window even when activity rows are capped.
+  session.childStates = collaborationChildren(session.events)
+  session.collaborationLaunches = session.events.filter(e => e.collaboration?.tool === 'spawn_agent').length
   if (session.limited) session.insights.partial = true
   summarize(session)
   session.events.sort((a, b) => b.at - a.at || b.key - a.key)
@@ -397,7 +445,7 @@ function parseClaude(text: string): Session {
         const request: AgentEvent = { key: ordinal * 1000 + index,
           ...(block.id.length <= 256 ? { sourceId: 'claude-call:' + block.id } : {}), kind, title: safe(block.name),
           input: step.sensitive ? '[content hidden]' : displayText(JSON.stringify(block.input ?? {})),
-          at, steps: [step], ...(targets.length ? { fileTargets: targets } : {}),
+          at, requestAt: at, steps: [step], ...(targets.length ? { fileTargets: targets } : {}),
           ...(destinations.length ? { webTargets: destinations } : {}), ...(access.length ? { access } : {}),
           ...(block.name === 'Bash' && shellHint('bash', block.input) ? { commandHint: shellHint('bash', block.input) } : {}) }
         calls.set(block.id, request)

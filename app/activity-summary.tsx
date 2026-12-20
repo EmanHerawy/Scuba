@@ -79,12 +79,13 @@ export function ApprovalTiming({ snapshot, drill, inspect }: {
           <div><span>Longest execution</span>{longestExecution
             ? <button onClick={() => inspect(longestExecution.event)}>{formatDuration(longestExecution.times.execution!)} <b aria-hidden="true">↗</b></button>
             : <strong>Unavailable</strong>}</div>
-        </div> : <p className="as-muted">User response and execution timing unavailable.</p>}
+        </div> : <p className="as-muted">Approval response and execution timing unavailable.</p>}
         <p className="as-muted">{coverage ? 'Timing coverage · ' + coverage + ' of ' + summary.operations.length + ' operations'
           + (summary.paired.length ? ' with check and execution' : totalMeasured ? ' with request to result' : ' with timing data') : 'Timing coverage unavailable'}
           {snapshot.limited && ' · Retained records only'}
           {snapshot.checkedAt != null && ' · Checked ' + new Date(snapshot.checkedAt).toLocaleTimeString()}</p>
         <p className="as-muted">Times are summed across operations. Concurrent work can overlap.</p>
+        {summary.operations.some(e => e.approvalHistory?.length) && <p className="as-muted">App Server capture measures client request-to-response time. The client may respond automatically. Human identity and time spent reading a prompt are unverified.</p>}
       </section>
   </div>
 }

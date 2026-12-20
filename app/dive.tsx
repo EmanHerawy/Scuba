@@ -4,6 +4,7 @@ import { MonitoringSettingsDialog } from './monitoring-settings'
 import { AgentPassport } from './passport'
 import { parseSession } from './session'
 import type { Session } from './session'
+import { applyApprovalCaptures } from './approval-capture.ts'
 import { fetchPassport, selectedProfileKey } from './passport-data'
 import type { Candidate, PassportMetadata } from './passport-data'
 import { sessionName } from './session-groups'
@@ -86,6 +87,8 @@ export function Dive({ id, agent, engine, view, onViewChange, onSessionChange, s
             if (candidate.provider !== expected || (expectedId && candidate.id.toLowerCase() !== expectedId.toLowerCase()))
               throw new Error('Session identity mismatch')
             candidate.limited ||= metadata.session_limited
+            applyApprovalCaptures(candidate, metadata.approval_records)
+            candidate.approvalCaptureStatus = metadata.approval_capture_status
             parsed = candidate
           } catch { metadata.parseError = true }
         }
@@ -176,6 +179,7 @@ export function Dive({ id, agent, engine, view, onViewChange, onSessionChange, s
       onSelect={selectSession} tab={sessionTab} onTab={setSessionTab} loading={passportLoading} error={passportError}
       checkedAt={passportCheckedAt} removed={removed} duringRun={activeFile?.during_run}
       settings={passport?.settings} settingsCheckedAt={settingsCheckedAt}
+      profileHome={passport?.profile?.verified ? passport.profile.config_home ?? undefined : undefined}
       memorySource={passport?.profile?.verified && memoryProfile && passport.session_key === selection
         ? { id, agent, engine, profile: memoryProfile, selection } : undefined}
       watching={watching} onWatchingChange={setWatching}

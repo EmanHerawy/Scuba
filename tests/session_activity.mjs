@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { decisionOf, formatDuration, recordsOf, responseSamples, summarizeActivity, timings, turnsOf } from '../app/session-activity-data.ts'
 
 const event = (key, at, more = {}) => ({ key, at, kind: 'Tool call', title: 'Bash', input: '', ...more })
-const approved = event(1, 1000, { sourceId: 'call:1', result: 'failed', failed: true, completedAt: 1132,
+const approved = event(1, 1000, { sourceId: 'call:1', requestAt: 1000, result: 'failed', failed: true, completedAt: 1132,
   approvalEvidence: { source: 'linked decision', clock: 'session', decision: 'Approved', actor: 'User', lifetime: 'Once',
     checkAt: 1005, checkResolvedAt: 1105, waitAt: 1010, waitEndedAt: 1100, executionAt: 1106, finishedAt: 1132 } })
 const reuse = event(2, 1200, { sourceId: 'call:2', completedAt: 1250, result: 'ok',

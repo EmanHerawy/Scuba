@@ -48,6 +48,7 @@ export function applyRuntimeItem(item: Record<string, unknown>, context: Context
       fileTargets: fileTargets('exec_command', { cmd: command }, { cwd, root: context.root }, context.key)
     }
     if (!linked) events.push(event)
+    event.runtimeItemId = item.id
     event.completedAt = context.at
     if (item.status === 'declined') {
       event.commandStatus = 'declined'
@@ -75,6 +76,7 @@ export function applyRuntimeItem(item: Record<string, unknown>, context: Context
     runtimeRecord: 'file-change'
   }
   if (!linked) events.push(event)
+  event.runtimeItemId = item.id
   event.completedAt = context.at
   event.fileChangeStatus = item.status === 'completed' || item.status === 'failed' || item.status === 'declined'
     ? item.status : 'unknown'

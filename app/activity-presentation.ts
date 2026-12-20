@@ -2,13 +2,14 @@ import type { AgentEvent } from './session'
 import type { ToolStep } from './tool-record'
 import { outcome, toolEvent } from './activity-filters.ts'
 
-export type ActivityType = 'read' | 'change' | 'command' | 'mcp' | 'discovery' | 'web' | 'tool' | 'user' | 'assistant'
+export type ActivityType = 'read' | 'change' | 'command' | 'mcp' | 'discovery' | 'subagent' | 'web' | 'tool' | 'user' | 'assistant'
 export const activityTypes: { type: ActivityType; label: string; singular: string }[] = [
   { type: 'read', label: 'File reads', singular: 'File read' },
   { type: 'change', label: 'File changes', singular: 'File change' },
   { type: 'command', label: 'Commands', singular: 'Command' },
   { type: 'mcp', label: 'MCP', singular: 'MCP tool' },
   { type: 'discovery', label: 'Tool search records', singular: 'Tool search' },
+  { type: 'subagent', label: 'Subagent records', singular: 'Subagent operation' },
   { type: 'web', label: 'Web tools', singular: 'Web tool' },
   { type: 'tool', label: 'Other tools', singular: 'Tool request' },
   { type: 'user', label: 'User messages', singular: 'User message' },
@@ -33,6 +34,7 @@ function stepType(step: ToolStep): ActivityType {
 export function activityType(event: AgentEvent): ActivityType {
   if (event.kind === 'User request') return 'user'
   if (event.kind === 'Assistant response') return 'assistant'
+  if (event.collaboration) return 'subagent'
   if (event.fileChangeStatus) return 'change'
   if (event.runtimeRecord === 'command') return 'command'
   if (event.search) return 'discovery'
@@ -51,6 +53,7 @@ export function activityType(event: AgentEvent): ActivityType {
 }
 
 export function activityTitle(event: AgentEvent) {
+  if (event.collaboration) return 'Subagent · ' + event.collaboration.tool
   const type = activityType(event)
   if (event.search?.standalone) return 'Tool search results'
   if (event.codeMode && type === 'discovery') return 'Tool search in code'
@@ -60,6 +63,7 @@ export function activityTitle(event: AgentEvent) {
 }
 
 export function activityPreview(event: AgentEvent) {
+  if (event.collaboration) return event.collaboration.receivers.map(r => r.id + ' · ' + r.status).join(', ') || 'No receiver recorded'
   if (!toolEvent(event)) return event.input
   if (event.search?.standalone) return event.search.definitions === undefined ? 'Search output recorded'
     : event.search.definitions + ' returned entries'
@@ -80,6 +84,7 @@ export function activityPreview(event: AgentEvent) {
 
 export function activityStatus(event: AgentEvent): string | undefined {
   if (!toolEvent(event)) return undefined
+  if (event.collaboration) return 'Operation ' + event.collaboration.status.replaceAll('_', ' ')
   if (event.fileChangeStatus) return event.fileChangeStatus === 'completed' ? 'Change completed (reported)'
     : event.fileChangeStatus === 'failed' ? 'Change failed' : event.fileChangeStatus === 'declined' ? 'Change declined' : 'Change status unavailable'
   if (event.commandStatus === 'declined') return 'Execution declined'
@@ -109,6 +114,7 @@ export function activityStatus(event: AgentEvent): string | undefined {
 }
 
 export function activitySource(event: AgentEvent) {
+  if (event.collaboration) return 'Session · collaboration record'
   if (event.fileChangeStatus) return 'Session · file change record'
   if (event.runtimeRecord === 'command') return 'Session · command execution record'
   if (event.search?.reportedByCode) return 'Session · code-reported search'

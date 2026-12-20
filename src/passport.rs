@@ -1,5 +1,5 @@
-use super::passport_settings;
 use super::{App, Failure, connect, failure, valid_id};
+use super::{approval_capture, passport_settings};
 use axum::{
     Json,
     extract::{Path, Query, State},
@@ -89,6 +89,8 @@ pub(crate) struct Passport {
     session_during_run: Option<bool>,
     session_limited: bool,
     session_text: Option<String>,
+    approval_records: Vec<approval_capture::ApprovalCapture>,
+    approval_capture_status: Option<&'static str>,
 }
 
 fn valid_path(path: &str) -> bool {
@@ -595,6 +597,10 @@ fn revision_tag(file: &SessionFile, files: &[SessionFile], passport: &Passport) 
     serde_json::to_string(&passport.settings)
         .unwrap_or_default()
         .hash(&mut hash);
+    serde_json::to_string(&passport.approval_records)
+        .unwrap_or_default()
+        .hash(&mut hash);
+    passport.approval_capture_status.hash(&mut hash);
     for entry in files {
         entry.path.hash(&mut hash);
         entry.modified_ms.hash(&mut hash);
@@ -690,6 +696,8 @@ pub(crate) async fn auto(
             session_during_run: None,
             session_limited: false,
             session_text: None,
+            approval_records: vec![],
+            approval_capture_status: None,
         };
         let Some(agent @ (Agent::Codex | Agent::Claude)) = agent else {
             return Ok(Json(result).into_response());
@@ -858,6 +866,18 @@ pub(crate) async fn auto(
         result.session_key = Some(file_key(file));
         result.session_modified_ms = Some(file.modified_ms);
         result.session_during_run = Some(file.during_run);
+        if agent == Agent::Codex && result.profile.as_ref().is_some_and(|p| p.verified) {
+            if let Some(session_id) = filename_session_id(file) {
+                let (records, status) = tokio::time::timeout(
+                    Duration::from_secs(2),
+                    approval_capture::read(&docker, &id, &config_home, &session_id),
+                )
+                .await
+                .unwrap_or_else(|_| (vec![], "unavailable"));
+                result.approval_records = records;
+                result.approval_capture_status = Some(status);
+            }
+        }
         let tag = revision_tag(file, &files, &result);
         if headers
             .get(header::IF_NONE_MATCH)

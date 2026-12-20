@@ -89,7 +89,7 @@ export function SessionPage(props: {
   session?: Session; files: SessionFile[]; selection: string | null; activeKey: string | null
   onSelect: (key: string) => void; tab: SessionTab; onTab: (tab: SessionTab) => void
   loading: boolean; error: string; checkedAt?: number; removed: boolean; duringRun?: boolean
-  settings?: SettingSection[]; settingsCheckedAt?: number
+  settings?: SettingSection[]; settingsCheckedAt?: number; profileHome?: string
   watching: boolean; onWatchingChange: (value: boolean) => void; onRefresh: () => void
   initialSelection?: AquariumRef | null; memorySource?: MemorySource
 }) {
@@ -106,10 +106,11 @@ export function SessionPage(props: {
   </div>
 }
 
-function SessionContent({ session, tab, onTab, checkedAt, error, removed, duringRun, settings: userSettings, settingsCheckedAt, watching, onWatchingChange, onRefresh, initialSelection, memorySource }: {
+function SessionContent({ session, tab, onTab, checkedAt, error, removed, duringRun, settings: userSettings, settingsCheckedAt, watching, onWatchingChange, onRefresh, initialSelection, memorySource, files, onSelect, profileHome }: {
   session: Session; tab: SessionTab; onTab: (tab: SessionTab) => void; checkedAt?: number
+  files: SessionFile[]; onSelect: (key: string) => void
   error: string; removed: boolean; duringRun?: boolean; watching: boolean
-  settings?: SettingSection[]; settingsCheckedAt?: number
+  settings?: SettingSection[]; settingsCheckedAt?: number; profileHome?: string
   onWatchingChange: (value: boolean) => void; onRefresh: () => void
   initialSelection?: AquariumRef | null; memorySource?: MemorySource
 }) {
@@ -462,7 +463,9 @@ function SessionContent({ session, tab, onTab, checkedAt, error, removed, during
                 <span>{activityTitle(event)} · {clock(event.at)}</span><span>›</span></button>)}</>}
           {panel.kind === 'sources' && <>
             <SessionSources session={session} records={records} checkedAt={checkedAt} settings={userSettings}
-              settingsCheckedAt={settingsCheckedAt} duringRun={duringRun}/>
+              settingsCheckedAt={settingsCheckedAt} duringRun={duringRun} files={files}
+              profileHome={profileHome}
+              onSelect={key => { onTab('Overview'); onSelect(key) }}/>
             <p className="session-note">A profile file can contain work from another run. File requests and reported outcomes do not independently establish filesystem changes.</p>
             <div className="session-section-actions"><button onClick={onRefresh}>Retry source</button></div></>}
         </div></>}

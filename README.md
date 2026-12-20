@@ -47,6 +47,10 @@ Follow a request to read a sensitive file. Inspect the reported decision and whe
 - Inspect approval sources and timing when optional local telemetry is available.
 - See which sources are missing, stale or incomplete.
 
+## Optional approval capture
+
+[Codex approval capture](docs/approval-capture.md) explains how a stdio App Server client can record decision metadata and timing. Ordinary rollout files may omit these fields.
+
 ## Your data and your choices
 
 Scuba is designed to run locally with minimal retained metadata. You choose which session and workspace to observe. A full-file snapshot can be expensive, so refresh is manual by default. Scheduled refresh requires an interval and a transfer budget.
