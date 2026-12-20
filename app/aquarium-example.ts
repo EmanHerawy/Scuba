@@ -15,7 +15,7 @@ export const aquariumExample: Session = {
       steps: [directStep('exec_command', { cmd: 'cat status.txt' })] },
     { ...event(4, 17, 'Command', ''), title: 'Bash', steps: [command], access: command.access,
       result: 'Example test failure', execution: true, exit: 1,
-      completedAt: start + 27132, approvalEvidence: {
+      requestAt: start + 17000, completedAt: start + 27132, approvalEvidence: {
         decision: 'Approved', actor: 'User', method: 'Interactive prompt', scope: 'Exact command',
         lifetime: 'This session', rule: 'Bash(npm test)', source: 'Example linked permission record',
         clock: 'example', requestAt: start + 17000, checkAt: start + 17005,

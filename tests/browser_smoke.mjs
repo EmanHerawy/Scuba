@@ -453,7 +453,7 @@ try {
   assert.equal(await evaluate('document.activeElement.classList.contains("aq-activity-row")'), true)
   await click('Preview example')
   await waitFor(() => evaluate('document.querySelector(".aq-session")?.textContent.includes("Example session")'))
-  await evaluate('Array.from(document.querySelectorAll(".aq-activity-row")).find(b => b.textContent.includes("Exit 1")).click()')
+  await evaluate('Array.from(document.querySelectorAll(".aq-activity-row")).find(b => b.textContent.includes("Command failed (exit code 1)")).click()')
   await waitFor(() => evaluate('!!document.querySelector(".aq-inspector")'))
   await evaluate('Array.from(document.querySelectorAll(".aq-inspector button")).find(b => b.textContent === "Evidence").click()')
   for (const value of ['10.090 s', '36 ms', '10.132 s'])
