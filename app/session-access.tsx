@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { KeyboardEvent } from 'react'
 import { accessEntries, entryStatus } from './access-records.ts'
 import type { AccessEvent, FileEntry, NetworkEntry } from './access-records.ts'
@@ -9,6 +9,7 @@ import { activityType } from './activity-presentation'
 import type { AgentEvent } from './session'
 type EventRef = { key: number; at: number }
 import './session-access.css'
+import './detail-modal.css'
 
 type Entry = FileEntry | NetworkEntry
 type Column = 'files' | 'network'
@@ -16,14 +17,20 @@ type Panel = { column: Column; id: string }
 const absoluteTime = (at: number) => new Date(at).toLocaleString()
 function relative(at: number) {
   const s = Math.max(0, Math.floor((Date.now() - at) / 1000))
-  return s < 60 ? s + 's' : s < 3600 ? Math.floor(s / 60) + 'm' : s < 86400 ? Math.floor(s / 3600) + 'h' : new Date(at).toLocaleDateString()
+  return s < 60 ? 'just now' : s < 3600 ? Math.floor(s / 60) + ' min' : s < 86400 ? Math.floor(s / 3600) + ' hr' : new Date(at).toLocaleDateString()
 }
 const action = (entry: Entry) => 'operation' in entry.target ? entry.target.operation : entry.target.action
-const evidence = (entry: Entry) => 'evidence' in entry.target ? entry.target.evidence : 'Tool request'
+const actionLabels: Record<string, string> = { Fetch: 'Page request', Open: 'Open request', Find: 'Find request' }
+const actionLabel = (value: string) => actionLabels[value] ?? value
+const evidence = (entry: Entry) => {
+  if (!('evidence' in entry.target)) return entry.target.inferred ? 'Possible request in code' : 'Web tool request'
+  return entry.target.evidence === 'Shell hint' ? 'Command suggests access'
+    : entry.target.evidence === 'Code hint' ? 'Possible request in code' : 'File tool request'
+}
 const patchFor = (entry: Entry) => 'operation' in entry.target ? entry.target.proposedPatch : undefined
 const searchable = (entry: Entry) => 'operation' in entry.target
   ? [entry.target.label, entry.target.path, entry.target.root, entry.target.scope].filter(Boolean).join(' ')
-  : [entry.target.host, entry.target.path].filter(Boolean).join(' ')
+  : [entry.target.host, entry.target.path, entry.target.query, entry.target.reference].filter(Boolean).join(' ')
 function findNode<T>(nodes: AccessNode<T>[], id: string): AccessNode<T> | undefined {
   for (const node of nodes) {
     if (node.id === id) return node
@@ -32,15 +39,16 @@ function findNode<T>(nodes: AccessNode<T>[], id: string): AccessNode<T> | undefi
   }
 }
 
-export function SessionAccess({ records, active, focusFiles, checkedAt, stale, limited, onActivity, onWebActivity, onSources, onViewTank }: {
+export function SessionAccess({ records, active, focusFiles, checkedAt, stale, limited, onActivity, onWebActivity, onSources }: {
   records: AccessEvent[]; active: boolean; focusFiles: number; checkedAt?: number; stale: boolean; limited: boolean
-  onActivity: (ref: EventRef) => void; onWebActivity: () => void; onSources: () => void; onViewTank: () => void
+  onActivity: (ref: EventRef) => void; onWebActivity: () => void; onSources: () => void
 }) {
   const entries = useMemo(() => accessEntries(records), [records])
   const files = useMemo(() => fileTree(entries.files), [entries])
   const network = useMemo(() => networkTree(entries.network), [entries])
   const [panel, setPanel] = useState<Panel | null>(null)
   const [patch, setPatch] = useState<string | null>(null)
+  const modalTitle = useId()
   const dialog = useRef<HTMLDialogElement>(null)
   const origin = useRef<HTMLElement | null>(null)
   const fileTreeRef = useRef<HTMLDivElement>(null)
@@ -78,17 +86,17 @@ export function SessionAccess({ records, active, focusFiles, checkedAt, stale, l
   const deletion = deleted && 'operation' in deleted && deleted.operation === 'Delete'
   return <div className="access-page">
     <div className="access-columns">
-      <div ref={fileTreeRef}><AccessColumn title="Files & Folders" column="files" entries={entries.files} build={fileTree}
+      <div ref={fileTreeRef}><AccessColumn title="Files & folders" column="files" entries={entries.files} build={fileTree}
         onOpen={id => open('files', id)} /></div>
-      <AccessColumn title="Network" column="network" entries={entries.network} build={networkTree}
+      <AccessColumn title="Web activity" column="network" entries={entries.network} build={networkTree}
         onOpen={id => open('network', id)}
-        emptyActions={<>{webRecords && <button onClick={onWebActivity}>Web activity</button>}
-          <button onClick={onViewTank}>View Tank · Network</button></>}/>
+        emptyActions={<>{webRecords && <button onClick={onWebActivity}>View web activity</button>}
+          </>}/>
     </div>
-    <div className="access-footer"><span>{stale ? 'Last successful observation' : 'Selected session'} · {checkedAt ? relative(checkedAt) + ' ago' : 'Check unavailable'}
+    <div className="access-footer"><span>{stale ? 'Last successful observation' : 'Selected session'} · {checkedAt ? 'Checked ' + relative(checkedAt) + (Date.now() - checkedAt >= 60000 && Date.now() - checkedAt < 86400000 ? ' ago' : '') : 'Check unavailable'}
       {limited && ' · Retained records only'}</span><button onClick={onSources}>Data sources</button></div>
-    <dialog ref={dialog} className="session-inspector access-inspector" onCancel={e => { e.preventDefault(); close() }}>
-      {panel && <><div className="session-inspector-top"><h2>{current?.label ?? 'Interaction history'}</h2>
+    <dialog ref={dialog} className="session-inspector access-inspector session-detail-modal" aria-labelledby={modalTitle} onCancel={e => { e.preventDefault(); close() }} onClick={e => { if (e.target === e.currentTarget) close() }}>
+      {panel && <><div className="session-inspector-top"><h2 id={modalTitle}>{current?.label ?? 'Interaction history'}</h2>
         <button onClick={close} autoFocus>Close</button></div>
         <div className="session-inspector-body">
           {!current ? <p className="session-empty">This interaction is no longer in the retained source.</p> : <>
@@ -96,19 +104,26 @@ export function SessionAccess({ records, active, focusFiles, checkedAt, stale, l
             {deletion && <p className="session-page-warning">Deletion reported in the last successful change record.</p>}
             <dl className="session-facts"><div><dt>First interaction</dt><dd>{first ? absoluteTime(first) : 'Unavailable'}</dd></div>
               <div><dt>Last interaction</dt><dd>{last ? absoluteTime(last) : 'Unavailable'}</dd></div></dl>
-            <p className="session-note">Interactions in retained records. {panel.column === 'network'
-              ? 'These are tool requests. HTTP method, status and duration are unavailable.'
-              : 'Reported success does not establish the file’s current state.'}</p>
+            <p className="session-note">History from available session records. {panel.column === 'network'
+              ? 'Searches and addresses come from web tool requests. Calls found in code may not have run.'
+              : 'Requests and hints do not confirm file access. A reported success describes the request at that time.'}</p>
             <h3>{panel.column === 'files' ? 'Interaction history' : 'Request history'}</h3>
-            <div className="access-history">{history.map((row, index) => <div className="access-history-row" key={row.event.key + ':' + index}>
-              <div><strong>{action(row)}</strong><small>{evidence(row)} · {entryStatus(row.event)}</small>
-                <time title={absoluteTime(row.event.at)}>{absoluteTime(row.event.at)}</time></div>
-              <button onClick={() => visit(row.event)}>View in Activity</button>
-              {patchFor(row) && <button onClick={() => setPatch(patchFor(row) ?? null)}>View changes</button>}
-            </div>)}</div>
-            {patch && <section className="access-patch"><h3>Proposed patch</h3><pre>{patch}</pre>
+            <div className="access-history-wrap"><table className="access-history-table">
+              <thead><tr><th scope="col">When</th><th scope="col">Action</th><th scope="col">Evidence</th>
+                <th scope="col">Outcome</th><th scope="col">Details</th></tr></thead>
+              <tbody>{history.map((row, index) => <tr key={row.event.key + ':' + index}>
+                <td data-label="When"><time dateTime={new Date(row.event.at).toISOString()}>{absoluteTime(row.event.at)}</time></td>
+                <td data-label="Action"><strong>{actionLabel(action(row))}</strong></td>
+                <td data-label="Evidence">{evidence(row)}</td><td data-label="Outcome">{'inferred' in row.target && row.target.inferred ? 'Execution unverified' : entryStatus(row.event)}</td>
+                <td data-label="Details"><div className="access-history-actions">
+                  <button onClick={() => visit(row.event)}>View in Activity</button>
+                  {patchFor(row) && <button onClick={() => setPatch(patchFor(row) ?? null)}>View changes</button>}
+                </div></td>
+              </tr>)}</tbody>
+            </table></div>
+            {patch && <section className="access-patch"><h3>Proposed changes</h3><pre>{patch}</pre>
               <button onClick={() => setPatch(null)}>Hide changes</button></section>}
-            {changes && !patch && <p className="session-note">A proposed patch is available in the history.</p>}
+            {changes && !patch && <p className="session-note">Select View changes to see the proposed edit.</p>}
           </>}
         </div></>}
     </dialog>
@@ -125,13 +140,13 @@ function AccessColumn<T extends Entry>({ title, column, entries, build, onOpen, 
   const [scope, setScope] = useState('all'), [source, setSource] = useState('all')
   const initial = useMemo(() => build(entries), []) // initial expansion stays stable as records arrive
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set(initial.filter(n => n.kind === 'group'
-    && (n.id.startsWith('workspace:') || (!initial.some(x => x.id.startsWith('workspace:')) && n.id === 'Location unknown'))).map(n => n.id)))
+    && (n.id === 'search:' || n.id === 'reference:' || n.id.startsWith('workspace:') || (!initial.some(x => x.id.startsWith('workspace:')) && n.id === 'Location unknown'))).map(n => n.id)))
   const [focused, setFocused] = useState('')
   const tree = useRef<HTMLDivElement>(null)
   const order = useRef(new Map<string, number>())
   const filtered = entries.filter(row => (!query.trim() || searchable(row).toLowerCase().includes(query.trim().toLowerCase()))
-    && (act === 'all' || action(row) === act) && (result === 'all' || outcome(row.event) === result)
-    && (source === 'all' || evidence(row) === source)
+    && (act === 'all' || action(row) === act) && (result === 'all' || ('inferred' in row.target && row.target.inferred ? 'missing' : outcome(row.event)) === result)
+    && (source === 'all' || ('evidence' in row.target ? row.target.evidence : 'Tool request') === source)
     && (scope === 'all' || ('scope' in row.target && row.target.scope === scope)))
   const nodes = build(filtered)
   function stable(items: AccessNode<T>[]): AccessNode<T>[] {
@@ -140,7 +155,7 @@ function AccessColumn<T extends Entry>({ title, column, entries, build, onOpen, 
   }
   const roots = stable(nodes)
   const activeFilters = !!query || act !== 'all' || result !== 'all' || scope !== 'all' || source !== 'all'
-  const actions = column === 'files' ? ['Read', 'Write', 'Edit', 'Create', 'Delete', 'Change'] : ['Fetch', 'Open', 'Find']
+  const actions = column === 'files' ? ['Read', 'Write', 'Edit', 'Create', 'Delete', 'Change'] : ['Search', 'Image search', 'Fetch', 'Open', 'Find']
   function toggle(id: string, value?: boolean) {
     setExpanded(old => { const next = new Set(old); if (value ?? !old.has(id)) next.add(id); else next.delete(id); return next })
   }
@@ -173,47 +188,47 @@ function AccessColumn<T extends Entry>({ title, column, entries, build, onOpen, 
       onClick={e => { e.stopPropagation(); if (item.kind === 'group') toggle(item.id); else onOpen(item.id) }}>
       <div className="access-tree-row" style={{ paddingInlineStart: 8 + depth * 14 }}>
         <span className="access-tree-name"><i aria-hidden="true">{item.kind === 'group' ? open ? '▾' : '▸' : '·'}</i>{item.label}</span>
-        <span>{latest && action(latest)}</span>
+        <span>{latest && actionLabel(action(latest))}
+          {latest && 'inferred' in latest.target && latest.target.inferred && <small>In code</small>}</span>
         {last != null && <time title={absoluteTime(last)} dateTime={new Date(last).toISOString()}>{relative(last)}</time>}
       </div>
       {item.kind === 'group' && open && <div role="group">{stable(item.children).map(child => render(child, false, depth + 1))}</div>}
     </div>
   }
   function reset() { setQuery(''); setAct('all'); setResult('all'); setScope('all'); setSource('all') }
-  const distinct = column === 'files'
-    ? new Set(entries.flatMap(row => 'path' in row.target && row.target.path ? [row.target.path] : [])).size
-    : new Set(entries.map(row => 'host' in row.target ? row.target.host + (row.target.path ?? '') : '')).size
-  const knownFiles = column !== 'files' || entries.every(row => 'path' in row.target && !!row.target.path)
-  const unit = column === 'files' ? 'interactions' : 'target requests'
+  const distinct = new Set(entries.flatMap(row =>
+    'operation' in row.target && row.target.path ? [row.target.path] : [])).size
+  const knownFiles = column === 'files' && entries.every(row => 'path' in row.target && !!row.target.path)
+  const unit = column === 'files' ? 'interactions' : 'web records'
   return <section className="access-card">
-    <header className="access-heading"><div><span className="passport-eyebrow">Session records</span><h2 tabIndex={-1}>{title}</h2></div>
+    <header className="access-heading"><div><h2 tabIndex={-1}>{title}</h2></div>
       {!!entries.length && <p>{activeFilters ? 'Showing ' + filtered.length + ' of ' + entries.length + ' ' + unit
-        : (knownFiles ? distinct + (column === 'files' ? ' files · ' : ' destinations · ') : '') + entries.length + ' ' + unit}</p>}</header>
-    {!!entries.length && <div className="access-search"><label><span className="passport-sr">Search {column}</span>
-      <input type="search" placeholder={column === 'files' ? 'Search files or folders' : 'Search destinations'} value={query}
+        : (knownFiles ? distinct + ' files · ' : '') + entries.length + ' ' + unit}</p>}</header>
+    {!!entries.length && <div className="access-search"><label><span className="passport-sr">Search {column === 'files' ? 'files' : 'websites'}</span>
+      <input type="search" placeholder={column === 'files' ? 'Search files or folders' : 'Search websites or searches'} value={query}
         onChange={e => setQuery(e.target.value)}/></label>
       <button aria-expanded={filterOpen} onClick={() => setFilterOpen(!filterOpen)}>Filter{activeFilters ? ' · Active' : ''}</button></div>}
     {!!entries.length && filterOpen && <div className="access-filters">
       <label>Action<select value={act} onChange={e => setAct(e.target.value)}><option value="all">All actions</option>
-        {actions.map(a => <option key={a}>{a}</option>)}</select></label>
+        {actions.map(a => <option key={a} value={a}>{actionLabel(a)}</option>)}</select></label>
       <label>Outcome<select value={result} onChange={e => setResult(e.target.value)}><option value="all">All outcomes</option>
         <option value="success">Success reported</option><option value="error">Error reported</option>
         <option value="result">Result recorded</option><option value="missing">No result recorded</option></select></label>
       {column === 'files' && <><label>Scope<select value={scope} onChange={e => setScope(e.target.value)}><option value="all">All scopes</option>
         {['Workspace', 'Outside workspace', 'Location unknown'].map(s => <option key={s}>{s}</option>)}</select></label>
         <label>Evidence<select value={source} onChange={e => setSource(e.target.value)}><option value="all">All evidence</option>
-          {['Tool request', 'Shell hint', 'Code hint'].map(s => <option key={s}>{s}</option>)}</select></label></>}
+          {[['Tool request', 'File tool request'], ['Shell hint', 'Command suggests access'], ['Code hint', 'Possible request in code']].map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label></>}
     </div>}
     {activeFilters && <button className="access-clear" onClick={reset}>Clear filters</button>}
     {entries.length ? <>
-      <div className="access-columns-label"><span>{column === 'files' ? 'Path' : 'Destination'}</span><span>Last action</span><span>When</span></div>
+      <div className="access-columns-label"><span>{column === 'files' ? 'Path' : 'Search or address'}</span><span>{column === 'files' ? 'Last action' : 'Last request'}</span><span>When</span></div>
       <div className="access-tree" ref={tree} role="tree" aria-label={title}>
         {roots.map((item, index) => render(item, index === 0, 0))}
       </div>
       {!filtered.length && <p className="session-empty">No matches in this column.</p>}
-    </> : <div className="access-empty"><strong>{column === 'files' ? 'No recorded interactions in this session' : 'Session destinations unavailable'}</strong>
-      <p>{column === 'files' ? 'Only recognized file tool requests and hints appear here.' : 'No supported web request contains a linked destination. Container traffic cannot identify session destinations.'}</p>
+    </> : <div className="access-empty"><strong>{column === 'files' ? 'No recorded interactions in this session' : 'No web activity recorded'}</strong>
+      <p>{column === 'files' ? 'File requests appear here when the session records a recognizable path.' : 'No recognizable web searches or addresses were found. Check Activity for other tool requests.'}</p>
       {emptyActions && <div className="session-section-actions">{emptyActions}</div>}</div>}
-    <p className="access-source">Source · {column === 'files' ? 'Session tool records' : 'Linked web tool requests'}</p>
+    <p className="access-source">Source · {column === 'files' ? 'Session tool records' : 'Web tool requests and possible calls in code'}</p>
   </section>
 }

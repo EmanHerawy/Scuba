@@ -2,7 +2,8 @@ import { fileAccess } from './access.ts'
 const sensitivityReason = (path: string) => fileAccess('Read', { file_path: path })[0]?.sensitive
 import type { FileAccess } from './access.ts'
 import { outcome } from './activity-filters.ts'
-import { displayText } from './tool-record.ts'
+import { displayText, sensitiveInput } from './tool-record.ts'
+import type { ToolStep } from './tool-record.ts'
 import type { AgentEvent } from './session'
 
 export type FileOperation = 'Read' | 'Write' | 'Edit' | 'Create' | 'Delete' | 'Change'
@@ -13,7 +14,10 @@ export type FileTarget = {
   operation: FileOperation; evidence: FileEvidence; masked: boolean
   proposedPatch?: string
 }
-export type Destination = { host: string; path?: string; action: 'Fetch' | 'Open' | 'Find' }
+export type Destination = {
+  host?: string; path?: string; query?: string; reference?: string
+  action: 'Fetch' | 'Open' | 'Find' | 'Search' | 'Image search'; inferred?: boolean
+}
 export type PathContext = { cwd?: string; root?: string }
 const obj = (v: unknown): Record<string, unknown> =>
   v !== null && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : {}
@@ -101,7 +105,7 @@ export function codeFileHints(access: FileAccess[], eventKey: number): FileTarge
   }))
 }
 
-function safeEndpoint(raw: unknown, action: Destination['action']): Destination | undefined {
+function safeEndpoint(raw: unknown, action: 'Fetch' | 'Open' | 'Find'): Destination | undefined {
   if (typeof raw !== 'string' || raw.length > 4096) return undefined
   let url: URL
   try { url = new URL(raw) } catch { return undefined }
@@ -120,21 +124,64 @@ function safeEndpoint(raw: unknown, action: Destination['action']): Destination 
   return { host, ...(segments.length ? { path: '/' + segments.join('/') } : {}), action }
 }
 
-// Only explicit URL fields on supported web tools establish a destination.
+// Search terms and opaque references are useful even when no URL is recorded.
+// Keep them separate from addresses and remove sensitive query contents.
+function safeQuery(value: unknown): string | undefined {
+  if (typeof value !== 'string' || !value.trim()) return undefined
+  if (sensitiveInput(value) || /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u.test(value)) return '[Query hidden]'
+  return displayText(value.trim(), 240)
+}
+function destinationKey(item: Destination) {
+  return JSON.stringify([item.host, item.path, item.query, item.reference, item.action, !!item.inferred])
+}
 export function webTargets(name: string, raw: unknown): Destination[] {
   const tool = name.toLowerCase(), args = argsOf(raw)
   const candidates: (Destination | undefined)[] = []
   if (['webfetch', 'web_fetch'].includes(tool)) candidates.push(safeEndpoint(args.url, 'Fetch'))
-  if (['web__run', 'web.run'].includes(tool)) {
+  if (['web__run', 'web.run', 'web_search', 'websearch'].includes(tool)) {
+    const addQuery = (value: unknown, action: 'Search' | 'Image search') => {
+      const query = safeQuery(value)
+      if (query) candidates.push({ query, action })
+    }
+    const searches = args.search_query
+    if (Array.isArray(searches)) for (const item of searches.slice(0, 50)) addQuery(typeof item === 'string' ? item : obj(item).q, 'Search')
+    else if (typeof searches === 'string') addQuery(searches, 'Search')
+    if (typeof args.query === 'string') addQuery(args.query, 'Search')
+    if (Array.isArray(args.image_query)) for (const item of args.image_query.slice(0, 50)) addQuery(obj(item).q, 'Image search')
     for (const [field, action] of [['open', 'Open'], ['find', 'Find']] as const) {
-      if (Array.isArray(args[field])) for (const item of args[field].slice(0, 50)) {
-        candidates.push(safeEndpoint(obj(item).ref_id, action))
+      if (!Array.isArray(args[field])) continue
+      for (const item of args[field].slice(0, 50)) {
+        const ref = obj(item).ref_id
+        const address = safeEndpoint(ref, action)
+        if (address) candidates.push(address)
+        else if (typeof ref === 'string' && /^turn\d+(?:search|view|news|image|fetch)\d+$/.test(ref))
+          candidates.push({ reference: ref, action })
       }
     }
   }
   const unique = new Map<string, Destination>()
-  for (const item of candidates) if (item) unique.set(item.host + (item.path ?? '') + ':' + item.action, item)
+  for (const item of candidates) if (item) unique.set(destinationKey(item), item)
   return [...unique.values()]
+}
+
+// Native web-search records can describe a search or a page action.
+export function webCallTargets(raw: unknown): Destination[] {
+  const action = obj(raw)
+  const searches = Array.isArray(action.queries) ? action.queries : []
+  return webTargets('web__run', {
+    search_query: searches,
+    query: action.query,
+    open: action.type === 'open_page' ? [{ ref_id: action.url }] : [],
+    find: action.type === 'find_in_page' ? [{ ref_id: action.url }] : []
+  })
+}
+
+// Literal calls in submitted code may be conditional or never executed.
+export function codeWebHints(steps: ToolStep[]): Destination[] {
+  return steps.flatMap(step => {
+    if (step.sensitive) return []
+    return webTargets(step.name, step.request).map(target => ({ ...target, inferred: true }))
+  })
 }
 
 export type AccessEvent = AgentEvent & { fileTargets?: FileTarget[]; webTargets?: Destination[] }
@@ -153,7 +200,7 @@ export function accessEntries(records: AccessEvent[]) {
       if (!fileKeys.has(key)) { fileKeys.add(key); files.push({ event, target }) }
     }
     for (const target of event.webTargets ?? []) {
-      const key = target.host + ':' + (target.path ?? '') + ':' + target.action
+      const key = destinationKey(target)
       if (!networkKeys.has(key)) { networkKeys.add(key); network.push({ event, target }) }
     }
   }

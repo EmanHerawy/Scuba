@@ -39,9 +39,18 @@ export function fileTree(entries: FileEntry[]): AccessNode<FileEntry>[] {
 }
 
 export function networkTree(entries: NetworkEntry[]): AccessNode<NetworkEntry>[] {
-  const top = node<NetworkEntry>('network', 'Network', 'group')
+  const top = node<NetworkEntry>('network', 'Web activity', 'group')
   const hosts = new Map<string, NetworkEntry[]>()
-  for (const entry of entries) hosts.set(entry.target.host, [...(hosts.get(entry.target.host) ?? []), entry])
+  for (const entry of entries) {
+    const t = entry.target
+    if (t.query || t.reference) {
+      const group = child(top, t.query ? 'search:' : 'reference:', t.query ? 'Web searches' : 'Web references', 'group')
+      group.entries.push(entry)
+      const label = t.query ?? ('Reference ' + t.reference)
+      const leaf = child(group, group.id + ':' + t.action + ':' + label, label, 'leaf')
+      leaf.entries.push(entry)
+    } else if (t.host) hosts.set(t.host, [...(hosts.get(t.host) ?? []), entry])
+  }
   for (const [host, rows] of hosts) {
     const hasPaths = rows.some(row => !!row.target.path)
     const root = child(top, 'host:' + host, host, hasPaths ? 'group' : 'leaf')

@@ -27,7 +27,7 @@ const urls = webTargets('WebFetch', { url: 'https://user:pass@localhost:3000/rep
 assert.equal(urls[0].host, 'localhost:3000')
 assert.equal(urls[0].path, '/repos/[redacted]/[redacted]')
 assert.equal(JSON.stringify(urls).includes('private=value'), false)
-assert.deepEqual(webTargets('WebSearch', { query: 'https://example.com' }), [])
+assert.deepEqual(webTargets('WebSearch', { query: 'https://example.com' }), [{ query: 'https://example.com', action: 'Search' }])
 assert.deepEqual(webTargets('Bash', { command: 'curl https://example.com' }), [])
 assert.deepEqual(webTargets('web__run', { open: [{ ref_id: 'https://example.com/a' }, { ref_id: 'turn1' }] }),
   [{ host: 'example.com', path: '/a', action: 'Open' }])

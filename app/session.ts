@@ -1,4 +1,6 @@
 import { fileAccess } from './access.ts'
+import { codeFileHints, codeWebHints, fileTargets, recordedRoot, webCallTargets, webTargets } from './access-records.ts'
+import type { Destination, FileTarget } from './access-records.ts'
 import type { FileAccess } from './access.ts'
 import { codeSteps, directStep, displayText, sensitiveInput, toolOutput } from './tool-record.ts'
 import type { ToolStep } from './tool-record.ts'
@@ -12,6 +14,7 @@ export type ApprovalEvidence = {
 export type AgentEvent = {
   key: number; at: number; sourceId?: string; kind: 'User request' | 'Assistant response' | 'Tool call' | 'Command'
   title: string; input: string; result?: string; completedAt?: number; exit?: number; execution?: boolean
+  fileTargets?: FileTarget[]; webTargets?: Destination[]
   approvalEvidence?: ApprovalEvidence; parentKey?: number; access?: FileAccess[]; failed?: boolean; commandHint?: string; steps?: ToolStep[]; codeMode?: boolean; reportedByCode?: boolean
 }
 export type Session = {
@@ -91,6 +94,8 @@ export function parseSession(text: string): Session {
   const session: Session = { id: '', provider: 'Codex CLI', model: '', cwd: '', version: '', approvalPolicy: '', sandbox: '', events: [], limited: false }
   const calls = new Map<string, AgentEvent>()
   const messages = new Set<string>()
+  const webCalls = new Map<string, AgentEvent>()
+  let workspaceRoot: string | undefined
   let ordinal = 0
   for (const line of text.split('\n')) {
     if (!line.trim()) continue
@@ -111,6 +116,7 @@ export function parseSession(text: string): Session {
       session.id = payload.id
       session.version = safe(payload.cli_version)
       session.cwd = safe(payload.cwd)
+      workspaceRoot = recordedRoot(payload.cwd)
       const started = timestamp(payload.timestamp)
       if (Number.isFinite(started)) session.started = started
       continue
@@ -130,6 +136,28 @@ export function parseSession(text: string): Session {
       const profile = record(payload.permission_profile)
       session.agentNetwork = safe(profile.network) || (typeof sandbox.network_access === 'boolean'
         ? (sandbox.network_access ? 'enabled' : 'disabled') : '')
+    }
+    if (row.type === 'response_item' && payload.type === 'web_search_call') {
+      const id = typeof payload.id === 'string' && payload.id.length <= 256 ? payload.id : ''
+      const action = record(payload.action)
+      let event = id ? webCalls.get(id) : undefined
+      if (!event) {
+        const step = directStep('web_search', { query: action.query, queries: action.queries, url: action.url })
+        const targets = webCallTargets(action)
+        event = { key: ordinal, at, kind: 'Tool call', title: 'web_search', input: step.request,
+          steps: [step], ...(targets.length ? { webTargets: targets } : {}) }
+        session.events.push(event)
+        if (id) webCalls.set(id, event)
+      }
+      if (!event.webTargets?.length) {
+        const targets = webCallTargets(action)
+        if (targets.length) event.webTargets = targets
+      }
+      if (payload.status === 'completed' || payload.status === 'failed') {
+        event.failed = payload.status === 'failed'
+        event.completedAt = at
+      }
+      continue
     }
     const item = row.type === 'event_msg' && payload.type === 'item_completed' ? record(payload.item) : {}
     if ((item.type === 'UserMessage' || item.type === 'AgentMessage') && typeof item.id === 'string' && !messages.has(item.id) && Array.isArray(item.content)) {
@@ -161,11 +189,15 @@ export function parseSession(text: string): Session {
       const codeMode = name === 'exec' && typeof raw === 'string'
       const steps = codeMode ? codeSteps(raw as string) : [directStep(name, raw)]
       const access = codeMode ? steps.flatMap(step => step.access) : fileAccess(name, raw)
+      const targets = codeMode ? codeFileHints(access, ordinal)
+        : fileTargets(name, raw, { cwd: session.cwd, root: workspaceRoot }, ordinal)
+      const destinations = codeMode ? codeWebHints(steps) : webTargets(name, raw)
       const hidden = steps.some(step => step.sensitive) || (!steps.length && sensitiveInput(raw))
       const title = codeMode ? 'Code-mode request' : name
       const request: AgentEvent = { key: ordinal, sourceId: 'codex-call:' + call, kind: command ? 'Command' : 'Tool call', title,
         input: hidden ? '[content hidden]' : codeMode ? '[Code-mode source hidden]' : displayText(typeof raw === 'string' ? raw : JSON.stringify(raw ?? {})),
-        at, steps, ...(codeMode ? { codeMode: true } : {}), ...(access.length ? { access } : {}),
+        at, steps, ...(targets.length ? { fileTargets: targets } : {}),
+        ...(destinations.length ? { webTargets: destinations } : {}), ...(codeMode ? { codeMode: true } : {}), ...(access.length ? { access } : {}),
         ...(shellHint(name, raw) ? { commandHint: shellHint(name, raw) } : {}) }
       calls.set(call, request)
       session.events.push(request)
@@ -217,6 +249,7 @@ function parseClaude(text: string): Session {
   const calls = new Map<string, AgentEvent>()
   const seen = new Set<string>()
   const lineage = new Map<string, number>()
+  let workspaceRoot: string | undefined
   let ordinal = 0
   for (const line of text.split('\n')) {
     if (!line.trim()) continue
@@ -233,6 +266,7 @@ function parseClaude(text: string): Session {
     session.started = Math.min(session.started ?? at, at)
     session.version = safe(row.version) || session.version
     session.cwd = safe(row.cwd) || session.cwd
+    workspaceRoot ??= recordedRoot(row.cwd)
     session.mode = safe(row.permissionMode) || session.mode
     const message = record(row.message)
     session.model = safe(message.model) || session.model
@@ -258,12 +292,15 @@ function parseClaude(text: string): Session {
         && typeof block.name === 'string' && !seen.has(block.id)) {
         seen.add(block.id)
         const access = fileAccess(block.name, block.input)
+        const targets = fileTargets(block.name, block.input, { cwd: session.cwd, root: workspaceRoot }, ordinal * 1000 + index)
+        const destinations = webTargets(block.name, block.input)
         const kind = block.name === 'Bash' ? 'Command' : 'Tool call'
         const step = directStep(block.name, block.input)
         const request: AgentEvent = { key: ordinal * 1000 + index,
           ...(block.id.length <= 256 ? { sourceId: 'claude-call:' + block.id } : {}), kind, title: safe(block.name),
           input: step.sensitive ? '[content hidden]' : displayText(JSON.stringify(block.input ?? {})),
-          at, steps: [step], ...(access.length ? { access } : {}),
+          at, steps: [step], ...(targets.length ? { fileTargets: targets } : {}),
+          ...(destinations.length ? { webTargets: destinations } : {}), ...(access.length ? { access } : {}),
           ...(block.name === 'Bash' && shellHint('bash', block.input) ? { commandHint: shellHint('bash', block.input) } : {}) }
         calls.set(block.id, request)
         append(request, blockParent)
