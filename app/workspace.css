@@ -1,0 +1,2 @@
+.dive-page { max-width: 1536px; padding: 12px clamp(12px, 2.5vw, 36px) 32px; }
+.dive-page :is(h1, h2, h3, p) { margin-block: 0; }

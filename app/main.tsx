@@ -93,8 +93,10 @@ function App() {
   const [picker, setPicker] = useState<{ container: Container; engine: string }>()
   const [runtime, setRuntime] = useState<{ id: string; started: string | null; restarted: boolean }>()
   const [diveView, setDiveView] = useState<DiveView>('Overview')
+  const [sessionLabel, setSessionLabel] = useState('Session')
   const [settingsRequest, setSettingsRequest] = useState(0)
   const [live, setLive] = useState(true)
+  const [interval, setIntervalSeconds] = useState(10)
   const [enabled, enable] = useState<Sources>({ logs: true, processes: true, metrics: true })
   const [motion, setMotion] = useState(readMotionPreference)
   const request = useRef<AbortController | null>(null)
@@ -227,18 +229,20 @@ function App() {
         <h1 className="passport-sr" ref={detailHeading} tabIndex={-1}>{current.name} · {agentNames[selection.agent]} passport</h1>
         <nav className="passport-breadcrumb" aria-label="Breadcrumb">
           <button aria-label="Back to Tanks" onClick={() => { setSelection(undefined); setRuntime(undefined); setDiveView('Overview') }}>Tanks</button>
-          <span aria-hidden="true">/</span><span>{current.name}</span><span aria-hidden="true">/</span><strong aria-current="page">{diveView}</strong>
+          <span aria-hidden="true">/</span><span>{current.name}</span><span aria-hidden="true">/</span>
+          {diveView === 'Session' ? <>
+            <button onClick={() => setDiveView('Overview')}>{agentNames[selection.agent]}</button>
+            <span aria-hidden="true">/</span><strong aria-current="page">{sessionLabel}</strong>
+          </> : <strong aria-current="page">{diveView === 'Overview' ? agentNames[selection.agent] : diveView}</strong>}
           <button className="passport-refresh" disabled={loading} onClick={() => void refresh()}>{error ? 'Retry' : 'Refresh'}</button>
         </nav>
         {(removed || error || runtime?.restarted) && <p role="status">{removed ? messages.removed : error ? 'Updates paused. ' + messages[error!] : 'New run detected.'}</p>}
-        <Dive key={current.id + selection.agent} id={current.id} agent={selection.agent} engine={selection.engine} image={current.image}
-          view={diveView} onViewChange={setDiveView} settingsRequest={settingsRequest} removed={removed}
+        <Dive key={current.id + selection.agent} id={current.id} agent={selection.agent} engine={selection.engine}
+          view={diveView} onViewChange={setDiveView} onSessionChange={setSessionLabel}
+          settingsRequest={settingsRequest} removed={removed}
           refresh={inventory?.observed_ms} live={live} setLive={setLive} enabled={enabled} enable={enable}
-          environment={<details className="dive-identity"><summary>Container identity</summary><dl className="card">
-            <dt>Full ID</dt><dd><code>{current.id}</code></dd><dt>Image</dt><dd>{current.image}</dd><dt>Started</dt>
-            <dd>{runtime?.id === current.id && runtime.started ? new Date(runtime.started).toLocaleString() : 'Unavailable'}</dd>
-            <dt>State</dt><dd>{current.state}</dd>
-          </dl></details>}/>
+          interval={interval} setIntervalSeconds={setIntervalSeconds}
+          onOpenMonitoring={() => setPanel({ container: current, engine: selection.engine })}/>
       </> : <>
         <div className="tank-hero"><h1 ref={heading} tabIndex={-1}>Tanks</h1><p>Choose a tank to dive into.</p></div>
         <div className="controls tank-controls">
@@ -281,7 +285,7 @@ function App() {
       {pickerTargets.map(target => <button className="tank-picker-target" key={target.agent} onClick={() => openPassport(picker.container, target.agent)}>
         <strong>{agentNames[target.agent]}</strong><span>{target.evidence} ›</span></button>)}
     </TankDialog>}
-    {panel && <ViewTank key={panel.container.id} container={panel.container} engine={panel.engine} enabled={enabled} live={live}
+    {panel && <ViewTank key={panel.container.id} container={panel.container} engine={panel.engine} enabled={enabled} live={live} interval={interval}
       discovery={panel.engine === inventory?.engine_id && discoveries[panel.container.id] && 'checked_ms' in discoveries[panel.container.id]
         ? discoveries[panel.container.id] as Discovery : undefined}
       onClose={() => setPanel(undefined)} onDiscovery={updateDiscovery}

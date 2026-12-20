@@ -11,7 +11,7 @@ const sourceLabels: [keyof Sources, string][] = [
   ['logs', 'Docker logs'], ['processes', 'Processes'], ['metrics', 'Resource metrics']
 ]
 
-export function MonitoringSettingsDialog({ onClose, ...settings }: Settings & { onClose: () => void }) {
+export function MonitoringSettingsDialog({ onClose, onOpenMonitoring, ...settings }: Settings & { onClose: () => void; onOpenMonitoring: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null)
   useLayoutEffect(() => {
     const element = dialog.current
@@ -41,8 +41,9 @@ export function MonitoringSettingsDialog({ onClose, ...settings }: Settings & { 
           {[6, 10, 15, 30].map(value => <option key={value} value={value}>{value} seconds minimum</option>)}
         </select>
       </label>
-      <p>Changes apply immediately to monitoring.</p>
-      <footer><button type="button" onClick={onClose}>Done</button></footer>
+      <p>Docker samples are collected while View Tank is open. Changes apply immediately.</p>
+      <footer><button type="button" onClick={onOpenMonitoring}>View monitoring</button>
+        <button type="button" onClick={onClose}>Done</button></footer>
     </div>
   </dialog>
 }

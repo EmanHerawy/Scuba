@@ -77,6 +77,7 @@ const many = parseSession([
 ].map(row => JSON.stringify({ ...row, timestamp })).join('\n'))
 assert.equal(many.events.length, 300)
 assert.equal(many.summary.requests, 320)
+assert.ok(many.events.every(e => e.access?.[0].target === 'Path hidden'))
 assert.equal(many.limited, true)
 
 const command = parseSession([

@@ -39,21 +39,34 @@ function visualType(event: AgentEvent): ActivityType {
 
 function fileLabel(access: FileAccess) {
   return (access.operation === 'Read' ? 'Read' : access.operation === 'Edit' ? 'Edit' : 'Change')
-    + ' · ' + (access.sensitive ? 'name flagged' : access.target)
+    + ' · ' + (access.sensitive ? 'path hidden' : access.target)
 }
 
 function fileSummary(access: FileAccess) {
   if (!access.sensitive) return fileLabel(access) + ' requested. The record does not establish file access or changes.'
-  const reason = access.sensitivityReason ? sensitiveReasonLabels[access.sensitivityReason] : 'Sensitive path pattern'
-  return 'Name matched: ' + reason + '. Contents were not inspected. A name match can be wrong.'
+  const reason = access.sensitivityReason ? sensitiveReasonLabels[access.sensitivityReason] : 'Path-name rule'
+  return 'Path hidden by name rule · ' + reason + '. Contents were not inspected. Access is unverified.'
 }
 
 function mcpName(event: AgentEvent) {
+  if (event.mcp) return event.mcp.server + ' · ' + event.mcp.tool
   const name = event.steps?.find(step => /^mcp(?:__|[._-])/i.test(step.name))?.name ?? event.title
   return name.replace(/^mcp(?:__|[._-])/i, '').split(/__|\./).join(' · ')
 }
 
 function commandOutcome(event: AgentEvent): AquariumNode['outcome'] {
+  if (event.search?.reportedByCode) return { label: 'Code-reported result', tone: 'neutral' }
+  if (event.search) {
+    if (event.search.status === 'completed') return { label: 'Completed', tone: 'success' }
+    if (event.search.status === 'failed') return { label: 'Search error reported', tone: 'error' }
+    return undefined
+  }
+  if (event.mcp) {
+    if (event.mcp.status === 'failed') return { label: 'MCP error reported', tone: 'error' }
+    if (event.mcp.status === 'completed') return { label: 'Completed', tone: 'success' }
+    if (event.mcp.status === 'declined') return { label: 'Declined', tone: 'neutral' }
+    return undefined
+  }
   if (event.codeMode || visualType(event) !== 'command') return undefined
   if (event.execution && event.exit != null) return {
     label: 'Exit ' + event.exit + (event.reportedByCode ? ' reported' : ''),
@@ -68,12 +81,14 @@ function label(event: AgentEvent) {
   if (event.codeMode) return 'Code request'
   if (event.kind === 'User request') return 'User message'
   if (event.kind === 'Assistant response') return 'Model response'
+  if (event.search) return event.search.standalone ? 'Tool search results' : 'Tool search'
   const access = event.access?.[0]
   if (visualType(event) !== 'command' && access) return fileLabel(access)
   if (visualType(event) === 'command') {
     const hint = event.steps?.find(shellStep)?.label
     return hint?.startsWith('Shell · ') ? hint : event.commandHint ? 'Shell · ' + event.commandHint : 'Shell command'
   }
+  if (visualType(event) === 'discovery') return 'Tool search'
   if (visualType(event) === 'mcp') return 'MCP · ' + mcpName(event)
   return eventLabel(event)
 }
@@ -81,12 +96,18 @@ function label(event: AgentEvent) {
 function summary(event: AgentEvent) {
   if (event.codeMode) return 'Tool requests found in submitted code.'
   if (!toolEvent(event)) return short(event.input || 'Message text unavailable.', 150)
+  if (event.search?.reportedByCode) return 'Tool search result printed by code. Invocation is unverified.'
+  if (visualType(event) === 'discovery' && event.steps?.some(step => step.inferred))
+    return 'Search found in submitted code. Execution and returned definitions are unverified.'
+  if (event.search) return event.search.definitions !== undefined
+    ? event.search.definitions + ' returned entries. Discovery does not establish tool execution.'
+    : short(event.input || 'Search arguments unavailable.', 150)
   if (visualType(event) !== 'command' && event.access?.length) return fileSummary(event.access[0])
   if (event.access?.some(item => item.sensitive) || event.steps?.some(item => item.sensitive)) {
     const access = event.access?.find(item => item.sensitive)
     return access ? fileSummary(access) : 'Request text matched a credential or path pattern. Details are hidden.'
   }
-  if (visualType(event) === 'mcp') return 'MCP tool requested: ' + mcpName(event) + '.'
+  if (visualType(event) === 'mcp') return (event.mcp ? 'MCP runtime record: ' : 'MCP tool requested: ') + mcpName(event) + '.'
   return short(event.steps?.[0]?.preview || event.title || 'Tool request', 150)
 }
 
@@ -104,7 +125,8 @@ export function aquariumGraph(session: Session): AquariumGraph {
   let fileIndex = 0
   const level = 132
   function add(node: Omit<AquariumNode, 'index' | 'turn' | 'sourceKey' | 'identity' | 'part'> & { part?: string }, parent?: AquariumNode, grouped = false) {
-    const next = { ...node, sourceKey: sourceEvent.key, identity: sourceIdentity, part: node.part ?? 'record', turn, index: nodes.length, ...(grouped ? { grouped: true } : {}) }
+    const next = { ...node, sourceKey: sourceEvent.key, identity: sourceIdentity,
+      part: node.part ?? 'record', turn, index: nodes.length, ...(grouped ? { grouped: true } : {}) }
     const previous = nodes.at(-1)
     if (previous) edges.push({ from: previous, to: next, kind: 'order', inferred: previous.inferred || next.inferred })
     if (parent && parent !== previous) edges.push({ from: parent, to: next, kind: 'branch', inferred: grouped || next.inferred })
@@ -114,7 +136,9 @@ export function aquariumGraph(session: Session): AquariumGraph {
     return next
   }
   for (const event of events) {
-    sourceEvent = event; sourceIdentity = eventIdentity(event); fileIndex = 0
+    sourceEvent = event
+    sourceIdentity = eventIdentity(event)
+    fileIndex = 0
     if (event.kind === 'User request' && nodes.length) {
       base += maxDepth * level + 205
       turn++

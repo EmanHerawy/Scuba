@@ -10,24 +10,30 @@ import type { Destination, FileTarget } from './access-records.ts'
 import type { FileAccess } from './access.ts'
 import { codeSteps, directStep, displayText, sensitiveInput, toolOutput } from './tool-record.ts'
 import type { ToolStep } from './tool-record.ts'
+import { applyMcpRecord, readMcpRecord, updateMcpArguments, mcpRequestName } from './mcp-record.ts'
+import type { McpEvidence } from './mcp-record.ts'
+import { searchRecord, searchRequest, searchResult, codeSearchResult } from './tool-search-record.ts'
+import type { ToolSearchEvidence } from './tool-search-record.ts'
 
 export type ApprovalEvidence = {
   decision: 'Approved' | 'Denied' | 'Pending' | 'Blocked'; actor?: string; method?: string
   scope?: string; lifetime?: string; rule?: string; source?: string
   requestAt?: number; checkAt?: number; decisionAt?: number; waitAt?: number; waitEndedAt?: number
-  executionAt?: number; finishedAt?: number; clock?: string
+  executionAt?: number; finishedAt?: number
+  clock?: string
 }
 export type AgentEvent = {
   key: number; at: number; sourceId?: string; kind: 'User request' | 'Assistant response' | 'Tool call' | 'Command'
   title: string; input: string; result?: string; completedAt?: number; exit?: number; execution?: boolean
   commandStatus?: 'declined'; escalationRequested?: boolean
   fileTargets?: FileTarget[]; webTargets?: Destination[]
-  approvalEvidence?: ApprovalEvidence; parentKey?: number; access?: FileAccess[]; failed?: boolean; commandHint?: string; steps?: ToolStep[]; codeMode?: boolean; reportedByCode?: boolean
+  approvalEvidence?: ApprovalEvidence; parentKey?: number; access?: FileAccess[]; failed?: boolean; commandHint?: string; steps?: ToolStep[]; codeMode?: boolean; reportedByCode?: boolean; mcp?: McpEvidence; search?: ToolSearchEvidence
 }
 export type Session = {
   instructionLoads?: LoadEvidence[]; insights?: SessionInsightsData; id: string; provider: 'Codex CLI' | 'Claude Code'; started?: number; mode?: string; model: string; cwd: string; version: string
   approvalPolicy: string; approvalDetails?: string[]; sandbox: string; agentNetwork?: string; events: AgentEvent[]; timelineEvents?: AgentEvent[]; limited: boolean
-  observability?: SessionObservability; settingsAt?: number
+  observability?: SessionObservability
+  firstEventAt?: number; lastEventAt?: number; settingsAt?: number
   summary?: { requests: number; results: number; errors: number; unknown: number; user: number; assistant: number; changes: number }
 }
 
@@ -76,7 +82,11 @@ function timestamp(value: unknown) {
 
 // Count the parsed window before limiting the list shown in the interface.
 function summarize(session: Session) {
-  const requests = session.events.filter(event => event.kind === 'Tool call' || event.kind === 'Command')
+  for (const event of session.events) {
+    session.firstEventAt = Math.min(session.firstEventAt ?? event.at, event.at)
+    session.lastEventAt = Math.max(session.lastEventAt ?? event.at, event.at)
+  }
+  const requests = session.events.filter(event => (event.kind === 'Tool call' || event.kind === 'Command') && !event.search?.standalone)
   session.summary = {
     requests: requests.length,
     results: requests.filter(event => event.result !== undefined || event.execution).length,
@@ -102,8 +112,11 @@ export function parseSession(text: string): Session {
   const loads = new LoadCollector()
   const insights = new InsightsCollector('codex')
   const calls = new Map<string, AgentEvent>()
-  const messages = new Set<string>()
+  const mcpCalls = new Map<string, AgentEvent>()
+  const searchCalls = new Map<string, AgentEvent>()
   const webCalls = new Map<string, AgentEvent>()
+  const searchItems = new Set<string>()
+  const messages = new Set<string>()
   let workspaceRoot: string | undefined
   let ordinal = 0
   for (const line of text.split('\n')) {
@@ -172,6 +185,53 @@ export function parseSession(text: string): Session {
       }
       continue
     }
+    const search = searchRecord(row.type, payload)
+    if (search) {
+      const itemKey = search.id ? (search.output ? 'output:' : 'call:') + search.id : ''
+      if (itemKey && searchItems.has(itemKey)) continue
+      if (itemKey) searchItems.add(itemKey)
+      let target = search.callId ? searchCalls.get(search.callId) : undefined
+      if (!search.output) {
+        if (target && !target.search?.standalone) continue
+        if (!target) {
+          target = { key: ordinal, at, kind: 'Tool call', title: 'Tool search', input: '' }
+          session.events.push(target)
+        }
+        if (search.callId) target.sourceId = 'codex-search:' + search.callId
+        searchRequest(target, payload, search.execution)
+        if (search.callId) searchCalls.set(search.callId, target)
+      } else {
+        if (target?.search?.status === 'completed' || target?.search?.status === 'failed') continue
+        if (!target) {
+          target = { key: ordinal, at, kind: 'Tool call', title: 'Tool search results', input: '' }
+          session.events.push(target)
+        }
+        if (search.callId) target.sourceId = 'codex-search:' + search.callId
+        searchResult(target, payload, search.execution, target.title === 'Tool search results', at)
+        if (search.callId) searchCalls.set(search.callId, target)
+      }
+      continue
+    }
+    const mcp = readMcpRecord(row.type, payload)
+    if (mcp) {
+      const existing = calls.get(mcp.id)
+      const expectedName = 'mcp__' + mcp.server + '__' + mcp.tool
+      const directMcp = existing && !existing.codeMode && existing.title === expectedName ? existing : undefined
+      const prior = mcpCalls.get(mcp.id)
+      if (prior?.mcp && (prior.mcp.server !== mcp.server || prior.mcp.tool !== mcp.tool)) {
+        session.limited = true
+        continue
+      }
+      let target = prior ?? directMcp
+      if (!target) {
+        target = { key: ordinal, at, kind: 'Tool call', title: '', input: '' }
+        session.events.push(target)
+      }
+      if (!existing || existing === target) target.sourceId = 'codex-call:' + mcp.id
+      mcpCalls.set(mcp.id, target)
+      if (!existing) calls.set(mcp.id, target)
+      applyMcpRecord(target, mcp, at)
+    }
     const item = row.type === 'event_msg' && payload.type === 'item_completed' ? record(payload.item) : {}
     if ((item.type === 'UserMessage' || item.type === 'AgentMessage') && typeof item.id === 'string' && !messages.has(item.id) && Array.isArray(item.content)) {
       messages.add(item.id)
@@ -206,13 +266,16 @@ export function parseSession(text: string): Session {
         const kind = payload.type === 'user_message' ? 'User request' : 'Assistant response'
         session.events.push({ key: ordinal, kind, title: kind, input: displayText(payload.message), at })
       }
+    } else if (row.type === 'response_item' && (payload.type === 'function_call' || payload.type === 'custom_tool_call') && call && event?.mcp) {
+      // The runtime record already represents this exact call ID.
+      if ((mcpRequestName(payload) ?? payload.name) === event.title) updateMcpArguments(event, payload.arguments ?? payload.input)
     } else if (row.type === 'response_item' && (payload.type === 'function_call' || payload.type === 'custom_tool_call') && call && !event) {
-      const name = safe(payload.name)
+      const name = safe(mcpRequestName(payload) ?? payload.name)
       const command = name === 'exec_command' || name === 'shell' || name === 'shell_command'
       const raw = payload.arguments ?? payload.input
       const codeMode = name === 'exec' && typeof raw === 'string'
       const steps = codeMode ? codeSteps(raw as string) : [directStep(name, raw)]
-      const access = codeMode ? steps.flatMap(step => step.access) : fileAccess(name, raw)
+      const access = codeMode ? steps.flatMap(step => step.access) : fileAccess(name, raw, session.cwd)
       const targets = codeMode ? codeFileHints(access, ordinal)
         : fileTargets(name, raw, { cwd: session.cwd, root: workspaceRoot }, ordinal)
       const destinations = codeMode ? codeWebHints(steps) : webTargets(name, raw)
@@ -248,6 +311,7 @@ export function parseSession(text: string): Session {
         if (match) { event.execution = true; event.exit = Number(match[1]) }
       }
       event.completedAt ??= at
+      codeSearchResult(event, at)
     } else if (event?.kind === 'Command' && row.type === 'event_msg' && payload.type === 'exec_command_end' && (payload.status === 'completed' || payload.status === 'failed') && typeof payload.exit_code === 'number' && Number.isInteger(payload.exit_code) && !event.execution) {
       event.execution = true
       event.exit = payload.exit_code
@@ -341,7 +405,7 @@ function parseClaude(text: string): Session {
       if (row.type === 'assistant' && block.type === 'tool_use' && typeof block.id === 'string'
         && typeof block.name === 'string' && !seen.has(block.id)) {
         seen.add(block.id)
-        const access = fileAccess(block.name, block.input)
+        const access = fileAccess(block.name, block.input, session.cwd)
         const targets = fileTargets(block.name, block.input, { cwd: session.cwd, root: workspaceRoot }, ordinal * 1000 + index)
         const destinations = webTargets(block.name, block.input)
         const kind = block.name === 'Bash' ? 'Command' : 'Tool call'

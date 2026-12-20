@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { codeSteps, directStep, displayText, toolOutput } from '../app/tool-record.ts'
 import { parseSession } from '../app/session.ts'
-import { commandEvent, eventLabel, fileEvent, matchesFile, outcome, toolNames } from '../app/activity-filters.ts'
+import { commandEvent, eventLabel, outcome, toolNames } from '../app/activity-filters.ts'
 
 const code = 'const r = await tools.exec_command({cmd:"ls -la /workspace",yield_time_ms:1000}); text(JSON.stringify({exit_code:r.exit_code,output:r.output}))'
 const steps = codeSteps(code)
@@ -44,8 +44,7 @@ assert.equal(outcome(calls[1]), 'error')
 assert.equal(calls[1].reportedByCode, true)
 assert.deepEqual(toolNames(calls[1]), ['exec_command'])
 assert.equal(commandEvent(calls[1]), true)
-assert.equal(fileEvent(calls[0]), true)
-assert.equal(matchesFile(calls[0], 'sensitive'), true)
+assert.equal(calls[0].access[0].target, 'Path hidden')
 assert.equal(eventLabel(calls[1]), 'Shell · ls')
 assert.equal(JSON.stringify(parsed).includes('sensitive-canary'), false)
 console.log('Code-mode requests, result blocks, filters, outcomes and masking passed')

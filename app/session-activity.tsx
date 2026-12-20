@@ -11,6 +11,7 @@ import type { ActivityEvent, Decision, Metric } from './session-activity-data'
 import { SessionInsights } from './session-insights'
 import type { InsightTarget, InsightSnapshot, InsightTab } from './session-insights'
 import './session-activity.css'
+import './detail-modal.css'
 
 type Filters = { keys?: number[]; query: string; type: ActivityType | 'all'; category: string[]; result: Outcome | 'all'; decision: Decision | 'all'; metric?: Metric; paired?: boolean; grantId?: string; actor?: string; method?: string; scope?: string; lifetime?: string; check?: string; execution?: string; tool: string; time: string; file: string }
 const initial: Filters = { query: '', type: 'all', category: ['user', 'assistant', 'tools'], result: 'all', decision: 'all', tool: '', time: 'all', file: '' }

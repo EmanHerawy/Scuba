@@ -52,17 +52,10 @@ dd { margin: 0; }
   dd { margin-bottom: 8px; }
 }
 .dive { margin-top: 32px; border-top: 1px solid var(--border); padding-top: 8px; }
-.dive-controls { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; margin-block: 12px; }
-.dive-controls label { flex: 0 1 auto; }
-.dive fieldset { border: 1px solid var(--border); min-width: 0; }
-.dive fieldset label { display: inline-flex; align-items: center; margin-inline-end: 12px; }
-.dive fieldset input { min-height: auto; width: 18px; height: 18px; }
-.dive-data { display: grid; grid-template-columns: minmax(7rem, 1fr) minmax(0, 2fr); gap: 8px 16px; }
 .dive button[aria-pressed="true"] { outline: 2px solid var(--accent); outline-offset: -4px; }
 .activity-list { max-height: 24rem; overflow: auto; list-style: none; padding: 4px; border: 1px solid var(--border); }
 .activity-list li + li { margin-top: 4px; }
 .activity-list button { text-align: start; width: 100%; overflow-wrap: anywhere; white-space: pre-wrap; color: inherit; background: var(--surface); }
 .process-tree, .process-tree ul { padding-inline-start: 16px; }
 summary { cursor: pointer; padding-block: 8px; }
-@media (max-width: 520px) { .dive-data { grid-template-columns: minmax(0, 1fr); } }
 .sample-meter { display: block; width: min(100%, 10rem); margin-block: 4px; }

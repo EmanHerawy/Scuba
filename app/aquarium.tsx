@@ -11,7 +11,7 @@ import { aquariumExample } from './aquarium-example'
 import { AquariumActivity, AquariumInspector } from './aquarium-inspector'
 import { nodeRef, resolveEvent, resolveNode } from './aquarium-selection'
 import type { EventRef } from './aquarium-selection'
-import { ActivityTimeline } from './activity-timeline'
+import { SessionActivity } from './session-activity'
 import './aquarium.css'
 
 const rulerHeight = 48
@@ -20,7 +20,7 @@ const date = (at: number) => new Date(at).toLocaleString()
 const names: Record<ActivityType, string> = {
   read: 'File read request', change: 'File change request', command: 'Command request',
   mcp: 'MCP tool request', assistant: 'Model interaction', user: 'User message',
-  web: 'Web tool request', tool: 'Tool request'
+  discovery: 'Tool search', web: 'Web tool request', tool: 'Tool request'
 }
 const creatures: Partial<Record<ActivityType, string>> = {
   read: 'oyster', change: 'oyster', command: 'shell', mcp: 'octopus', assistant: 'jellyfish'
@@ -222,6 +222,7 @@ function AquariumCanvas({ session, example, closeExample, openExample, duringRun
     if (!inspector && restoreFocus.current) {
       restoreFocus.current = false
       if (origin.current?.isConnected) origin.current.focus({ preventScroll: true })
+      else scroll.current?.focus({ preventScroll: true })
     }
   }, [inspector])
   useEffect(() => {
@@ -422,7 +423,7 @@ function AquariumCanvas({ session, example, closeExample, openExample, duringRun
       <AquariumActivity events={session.timelineEvents ?? session.events} selectedKey={selectedEvent?.key ?? active?.sourceKey}
         onSelect={chooseRecord} allOpen={exampleAll} onAll={() => { setInspector(false); if (example) setExampleAll(v => !v); else onAll() }}/>
     </div>
-    {exampleAll && example && <ActivityTimeline session={session}/>}
+    {exampleAll && example && <SessionActivity session={session}/>}
     {!example && <div className="aq-source-footer">
       <span>Session record · {sourceRemoved ? 'Last collected · container unavailable' : duringRun === false
         ? 'File predates this run' : 'Association with this container run unverified'}</span>

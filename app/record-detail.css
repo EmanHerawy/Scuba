@@ -1,0 +1,16 @@
+.timeline-detail { padding: 10px 13px 13px; border-top: 1px solid #385568; background: #0d222c; }
+.timeline-detail-title, .timeline-part summary { font-size: .8rem; font-weight: 650; color: #dceceb; }
+.timeline-part { border: 1px solid #355362; border-radius: 7px; padding: 5px 9px; margin: 6px 0; }
+.timeline-part summary { cursor: pointer; padding: 4px 0; }
+.timeline-part summary span { color: #a9c2cc; font-weight: 500; font-size: .72rem; margin-left: 5px; }
+.timeline-detail pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 320px; overflow: auto; margin: 7px 0 0; padding: 10px; border-radius: 6px; background: #071a23; color: #e4efed; font: .79rem/1.5 ui-monospace, monospace; }
+.timeline-note { margin: 7px 0 0 !important; line-height: 1.45; color: #a9c2cc; font-size: .78rem; }
+.kind-read { --kind: #9acfff; --kind-bg: #203d54; }
+.kind-change { --kind: #ffd080; --kind-bg: #453a2a; }
+.kind-command { --kind: #70e8ca; --kind-bg: #1d403d; }
+.kind-mcp { --kind: #c4b3ff; --kind-bg: #383453; }
+.kind-discovery { --kind: #e3bbff; --kind-bg: #463451; }
+.kind-web { --kind: #80dce9; --kind-bg: #21434c; }
+.kind-tool { --kind: #c0d1d8; --kind-bg: #30434e; }
+.kind-user { --kind: #a8d6ff; --kind-bg: #253f55; }
+.kind-assistant { --kind: #c4b4f4; --kind-bg: #393650; }

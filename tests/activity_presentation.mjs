@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { activityType, activityTitle, activityPreview, activityStatus, activitySource, isSensitiveRequest } from '../app/activity-presentation.ts'
+import { activityType, activityTitle, activityPreview, activityStatus, activitySource } from '../app/activity-presentation.ts'
 import { directStep } from '../app/tool-record.ts'
 import { networkInterval } from '../app/network-data.ts'
 
@@ -19,7 +19,7 @@ for (const [name, args, type] of [
 const read = event('Read', {file_path:'/workspace/.env'})
 assert.equal(activityTitle(read), 'File read')
 assert.equal(activityPreview(read), 'Path hidden')
-assert.equal(isSensitiveRequest(read), true)
+assert.equal(read.access[0].sensitive, true)
 assert.equal(read.access[0].sensitivityReason, 'environment')
 for (const [path, reason] of [
   ['/workspace/.env.local', 'environment'], ['/workspace/.ssh/config', 'credential-directory'],
@@ -32,7 +32,7 @@ for (const [path, reason] of [
   assert.equal(access.target, 'Path hidden')
 }
 assert.equal(event('Read', {file_path:'/workspace/environment.ts'}).access[0].sensitive, false)
-assert.equal(isSensitiveRequest(event('exec_command', {cmd:'echo API_KEY=example'})), false)
+assert.equal(event('exec_command', {cmd:'echo API_KEY=example'}).access.length, 0)
 const command = event('exec_command', {cmd:'npm test'}, { execution:true, exit:1, reportedByCode:true, codeMode:true })
 assert.equal(activityStatus(command), 'Exit 1 reported')
 assert.equal(activitySource(command), 'Session · code request')
