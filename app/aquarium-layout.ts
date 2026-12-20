@@ -1,4 +1,5 @@
 import type { AgentEvent, Session } from './session'
+import { eventIdentity } from './aquarium-selection.ts'
 import type { ToolStep } from './tool-record'
 import type { FileAccess } from './access.ts'
 import { sensitiveReasonLabels } from './access.ts'
@@ -11,6 +12,7 @@ export type AquariumNode = {
   type: ActivityType; label: string; summary: string; status?: string; inferred: boolean
   outcome?: { label: string; tone: 'success' | 'error' | 'neutral' }
   grouped?: boolean
+  sourceKey: number; identity: string; part: string
 }
 export type AquariumEdge = {
   from: AquariumNode; to: AquariumNode; inferred: boolean; kind: 'order' | 'branch'
@@ -98,10 +100,11 @@ export function aquariumGraph(session: Session): AquariumGraph {
   const byKey = new Map<number, AquariumNode>()
   let base = 95, turn = 0, maxDepth = 0, height = 420, latest = 0
   let user: AquariumNode | undefined, model: AquariumNode | undefined
-  let previousEvent: AgentEvent | undefined
+  let previousEvent: AgentEvent | undefined, sourceEvent: AgentEvent, sourceIdentity = ''
+  let fileIndex = 0
   const level = 132
-  function add(node: Omit<AquariumNode, 'index' | 'turn'>, parent?: AquariumNode, grouped = false) {
-    const next = { ...node, turn, index: nodes.length, ...(grouped ? { grouped: true } : {}) }
+  function add(node: Omit<AquariumNode, 'index' | 'turn' | 'sourceKey' | 'identity' | 'part'> & { part?: string }, parent?: AquariumNode, grouped = false) {
+    const next = { ...node, sourceKey: sourceEvent.key, identity: sourceIdentity, part: node.part ?? 'record', turn, index: nodes.length, ...(grouped ? { grouped: true } : {}) }
     const previous = nodes.at(-1)
     if (previous) edges.push({ from: previous, to: next, kind: 'order', inferred: previous.inferred || next.inferred })
     if (parent && parent !== previous) edges.push({ from: parent, to: next, kind: 'branch', inferred: grouped || next.inferred })
@@ -111,6 +114,7 @@ export function aquariumGraph(session: Session): AquariumGraph {
     return next
   }
   for (const event of events) {
+    sourceEvent = event; sourceIdentity = eventIdentity(event); fileIndex = 0
     if (event.kind === 'User request' && nodes.length) {
       base += maxDepth * level + 205
       turn++
@@ -143,7 +147,7 @@ export function aquariumGraph(session: Session): AquariumGraph {
 
     const addFile = (owner: AquariumNode, access: FileAccess, reason: string, inferred = true) => {
       const child = add({
-        id: current.id + ':file:' + nodes.length, x: (nodes.at(-1)?.x ?? x) + 175, y: base + (owner.depth + 1) * level,
+        id: current.id + ':file:' + fileIndex, part: 'file:' + fileIndex++, x: (nodes.at(-1)?.x ?? x) + 175, y: base + (owner.depth + 1) * level,
         at: event.at, depth: owner.depth + 1, type: access.operation === 'Read' ? 'read' : 'change',
         label: short(fileLabel(access), 27), summary: fileSummary(access), status: reason, inferred
       }, owner)
@@ -153,7 +157,7 @@ export function aquariumGraph(session: Session): AquariumGraph {
       for (const [index, step] of (event.steps ?? []).entries()) {
         const sub = stepEvent(event, step)
         const child = add({
-          id: current.id + ':step:' + index, x: (nodes.at(-1)?.x ?? x) + 175, y: base + (depth + 1) * level,
+          id: current.id + ':step:' + index, part: 'step:' + index, x: (nodes.at(-1)?.x ?? x) + 175, y: base + (depth + 1) * level,
           at: event.at, depth: depth + 1, type: visualType(sub), label: short(label(sub), 27),
           summary: summary(sub), status: 'Found in code · execution unverified', inferred: true
         }, current)

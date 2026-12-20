@@ -8,6 +8,10 @@ import { aquariumGraph } from './aquarium-layout'
 import { JourneyFish } from './aquarium-scene'
 import type { AquariumEdge, AquariumNode } from './aquarium-layout'
 import { aquariumExample } from './aquarium-example'
+import { AquariumActivity, AquariumInspector } from './aquarium-inspector'
+import { nodeRef, resolveEvent, resolveNode } from './aquarium-selection'
+import type { EventRef } from './aquarium-selection'
+import { ActivityTimeline } from './activity-timeline'
 import './aquarium.css'
 
 const rulerHeight = 48
@@ -60,7 +64,7 @@ function tooltipPosition(node: AquariumNode, viewport: Viewport, zoom: number): 
 }
 type LiveProps = {
   watching: boolean; onWatchingChange: (watching: boolean) => void; checkedAt?: number
-  sourceError?: string; sourceRemoved?: boolean
+  sourceError?: string; sourceRemoved?: boolean; onSources?: () => void
 }
 
 function LiveControl({ watching, onWatchingChange, checkedAt, sourceError, sourceRemoved }: LiveProps) {
@@ -69,14 +73,16 @@ function LiveControl({ watching, onWatchingChange, checkedAt, sourceError, sourc
       onClick={() => onWatchingChange(!watching)}>{watching ? 'Ⅱ Pause live' : '▶ Go live'}</button>
     <span className="aq-live-status">
       <span className={'aq-live-dot' + (watching && !sourceError && !sourceRemoved ? ' on' : '')} aria-hidden="true" />
-      {sourceRemoved ? 'Container unavailable' : !watching ? 'Live paused' : sourceError ? 'Waiting for source' : checkedAt == null ? 'Connecting…' : 'Live · checks about every 2s'}
+      {sourceRemoved ? 'Container unavailable' : !watching ? 'Live paused' : sourceError ? 'Waiting for source' : checkedAt == null ? 'Connecting…'
+        : 'Watching · ' + Math.max(0, Math.floor((Date.now() - checkedAt) / 1000)) + 's ago'}
       {checkedAt != null && <time dateTime={new Date(checkedAt).toISOString()}> · Checked {clock(checkedAt)}</time>}
     </span>
   </>
 }
 
-function AquariumCanvas({ session, example, closeExample, duringRun, ...live }: {
-  session: Session; example: boolean; closeExample: () => void; duringRun?: boolean | null
+function AquariumCanvas({ session, example, closeExample, openExample, duringRun, selection, onSelect, onAll, visible, onSources, ...live }: {
+  session: Session; example: boolean; closeExample: () => void; openExample: () => void; duringRun?: boolean | null
+  selection: EventRef | null; onSelect: (ref: EventRef | null) => void; onAll: () => void; visible: boolean
 } & LiveProps) {
   const { watching, onWatchingChange, sourceError, sourceRemoved } = live
   const graph = useMemo(() => aquariumGraph(session), [session])
@@ -86,16 +92,23 @@ function AquariumCanvas({ session, example, closeExample, duringRun, ...live }: 
   const frame = useRef(0)
   const previousActive = useRef<string | null>(null)
   const pendingFrame = useRef<{ node: AquariumNode; scale: number } | null>(null)
-  const lastFollowed = useRef<string | null>(null)
+  const seenRecords = useRef<Map<string, number> | null>(null)
+  const origin = useRef<HTMLElement | null>(null)
+  const restoreFocus = useRef(false)
+  const pendingCenter = useRef(false)
+  const lastVisibleId = useRef<string | undefined>(undefined)
   const [newRecords, setNewRecords] = useState(0)
   const [viewport, setViewport] = useState<Viewport>({ left: 0, top: 0, width: 1000, height: 600 })
-  const [selected, setSelected] = useState<string | null>(null)
-  const [follow, setFollow] = useState(true)
+  const follow = !selection
+  const [inspector, setInspector] = useState(false)
+  const [exampleAll, setExampleAll] = useState(false)
   const [playing, setPlaying] = useState(false)
   const [hover, setHover] = useState<string | null>(null)
   const [focused, setFocused] = useState<string | null>(null)
   const [zoom, setZoom] = useState(1)
-  const active = follow ? graph.nodes[graph.latest] : graph.nodes.find(node => node.id === selected) ?? graph.nodes[0]
+  const active = follow ? graph.nodes[graph.latest] : resolveNode(graph, selection)
+  const selectedEvent = resolveEvent(session, selection)
+  const activeEvent = active ? resolveEvent(session, nodeRef(active)) : selectedEvent
   const activeId = active?.id
   const hovered = graph.nodes.find(node => node.id === (hover ?? focused))
 
@@ -114,7 +127,7 @@ function AquariumCanvas({ session, example, closeExample, duringRun, ...live }: 
 
   function center(node: AquariumNode, animate = false) {
     const el = scroll.current
-    if (!el) return
+    if (!el || !el.clientWidth) return
     const x = node.x * zoom, y = (node.y + rulerHeight) * zoom
     if (x >= el.scrollLeft + 90 && x <= el.scrollLeft + el.clientWidth - 90 &&
         y >= el.scrollTop + rulerHeight * zoom + 65 && y <= el.scrollTop + el.clientHeight - 65) {
@@ -170,26 +183,55 @@ function AquariumCanvas({ session, example, closeExample, duringRun, ...live }: 
       if (pending.scale !== zoom) return
       pendingFrame.current = null
       frameTurn(pending.node, zoom)
-    } else if (active) center(active, follow && previousActive.current != null && previousActive.current !== active.id)
+    } else if (active && (follow || pendingCenter.current)) {
+      pendingCenter.current = false
+      center(active, follow && previousActive.current != null && previousActive.current !== active.id)
+    }
     previousActive.current = active?.id ?? null
     // Panning stays manual between changes in the active record.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeId, zoom])
 
+  useLayoutEffect(() => {
+    if (!visible) { setInspector(false); return }
+    if (active && lastVisibleId.current && lastVisibleId.current !== active.id) center(active)
+    lastVisibleId.current = active?.id
+    measure()
+    // Preserve the camera when returning to the same step.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visible])
+
   useEffect(() => {
-    const latest = graph.nodes[graph.latest]
-    if (!latest) return
-    const previous = lastFollowed.current
-    if (follow || !previous) {
-      lastFollowed.current = latest.id
-      setNewRecords(0)
-    } else if (previous !== latest.id) {
-      const index = graph.nodes.findIndex(node => node.id === previous)
-      const count = index < 0 ? 1 : graph.nodes.slice(index + 1, latest.index + 1).filter(node => !node.inferred).length
-      setNewRecords(n => n + Math.max(1, count))
-      lastFollowed.current = latest.id
+    const current = new Map<string, number>()
+    for (const node of graph.nodes) if (node.part === 'record')
+      current.set(node.identity, (current.get(node.identity) ?? 0) + 1)
+    if (follow || !seenRecords.current) setNewRecords(0)
+    else {
+      let added = 0
+      for (const [identity, count] of current) added += Math.max(0, count - (seenRecords.current.get(identity) ?? 0))
+      if (added) setNewRecords(n => n + added)
     }
+    seenRecords.current = current
   }, [graph, follow])
+
+  function closeInspector() {
+    setInspector(false)
+    restoreFocus.current = true
+  }
+  useLayoutEffect(() => {
+    if (!inspector && restoreFocus.current) {
+      restoreFocus.current = false
+      if (origin.current?.isConnected) origin.current.focus({ preventScroll: true })
+    }
+  }, [inspector])
+  useEffect(() => {
+    if (!inspector) return
+    const escape = (e: globalThis.KeyboardEvent) => {
+      if (e.key === 'Escape') { e.preventDefault(); closeInspector() }
+    }
+    document.addEventListener('keydown', escape)
+    return () => document.removeEventListener('keydown', escape)
+  }, [inspector])
 
   useLayoutEffect(() => {
     if (pendingFocus.current == null) return
@@ -201,26 +243,44 @@ function AquariumCanvas({ session, example, closeExample, duringRun, ...live }: 
     if (!playing || !active) return
     const timer = setTimeout(() => {
       if (active.index >= graph.nodes.length - 1) { setPlaying(false); return }
-      setSelected(graph.nodes[active.index + 1].id)
+      pendingCenter.current = true
+      onSelect(nodeRef(graph.nodes[active.index + 1]))
     }, 1400)
     return () => clearTimeout(timer)
   }, [playing, active, graph.nodes])
 
-  function choose(node: AquariumNode, focus = false) {
-    setFollow(false); setPlaying(false); setSelected(node.id)
+  function choose(node: AquariumNode, focus = false, activate = false, control?: HTMLElement) {
+    setPlaying(false); pendingCenter.current = true; onSelect(nodeRef(node))
+    if (activate) {
+      origin.current = control ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null)
+      setInspector(true)
+    }
     if (focus) { pendingFocus.current = node.index; center(node) }
     else if (node.id === activeId) center(node)
   }
+  function chooseRecord(event: import('./session').AgentEvent, control: HTMLButtonElement) {
+    const node = graph.nodes.find(n => n.sourceKey === event.key && n.part === 'record')
+    if (node) choose(node, false, true, control)
+  }
+  function stopFollowing() {
+    if (follow && active) onSelect(nodeRef(active))
+    setPlaying(false)
+  }
   function followLatest() {
-    if (follow) { setFollow(false); setSelected(activeId ?? null) }
-    else { setPlaying(false); setFollow(true); setHover(null); const node = graph.nodes[graph.latest]; if (node) center(node) }
+    setPlaying(false); setInspector(false); onSelect(null); setHover(null)
+    const node = graph.nodes[graph.latest]; if (node) center(node)
   }
   function togglePlay() {
     if (playing) { setPlaying(false); return }
     if (!graph.nodes.length) return
     const start = !active || active.index >= graph.nodes.length - 1 ? graph.nodes[0] : active
-    setFollow(false); setSelected(start.id); setPlaying(true); setHover(null)
+    setInspector(false); pendingCenter.current = true; onSelect(nodeRef(start)); setPlaying(true); setHover(null)
     center(start)
+  }
+  function stepBy(delta: number) {
+    if (!active) return
+    const node = graph.nodes[active.index + delta]
+    if (node) choose(node)
   }
   function keyboard(e: KeyboardEvent<HTMLDivElement>) {
     if (e.key === 'Escape') { setHover(null); setFocused(null); return }
@@ -248,7 +308,7 @@ function AquariumCanvas({ session, example, closeExample, duringRun, ...live }: 
     const state = drag.current
     if (!state) return
     const dx = e.clientX - state.x, dy = e.clientY - state.y
-    if (Math.abs(dx) + Math.abs(dy) > 4) { setFollow(false); setPlaying(false); setHover(null) }
+    if (Math.abs(dx) + Math.abs(dy) > 4) { stopFollowing(); setHover(null) }
     e.currentTarget.scrollLeft = state.left - dx
     e.currentTarget.scrollTop = state.top - dy
   }
@@ -274,7 +334,7 @@ function AquariumCanvas({ session, example, closeExample, duringRun, ...live }: 
       <div><span className="aq-kicker">Session journey</span><h2>Aquarium</h2></div>
       <div className="aq-session" title={example ? undefined : session.id}>{example ? 'Example session'
         : session.provider + ' · ' + shortSessionId(session.id)}{session.limited && ' · Partial record'}</div>
-      {example && <button onClick={closeExample}>Exit example</button>}
+      {example ? <button onClick={closeExample}>Exit example</button> : <button onClick={openExample}>Preview example</button>}
     </div>
     {!example && <p className="aq-source-note" role="status">
       {sourceRemoved ? 'Showing the last collected profile session. The container is unavailable.'
@@ -283,24 +343,31 @@ function AquariumCanvas({ session, example, closeExample, duringRun, ...live }: 
         : 'Selected profile session. Its association with this container run is unverified.'}
     </p>}
     <div className="aq-legend" aria-label="Aquarium legend">
-      <span><i className="aq-legend-fish" aria-hidden="true"/> Fish · session</span>
-      {([['read', 'Oyster reef · file operations'], ['command', 'Shell · commands'],
+      <span><i className="aq-legend-fish" aria-hidden="true"/> Fish · agent</span>
+      {([['read', 'Oyster · files'], ['command', 'Shell · commands'],
         ['mcp', 'Octopus · MCP'], ['assistant', 'Jellyfish · model']] as [ActivityType, string][]).map(([type, text]) =>
         <span key={type}><Creature type={type}/>{text}</span>)}
+      <details className="aq-more-symbols"><summary>More symbols</summary>
+        <p>User messages, tool search, web requests and other tools use the Activity symbols. Read and change requests are labeled separately.</p>
+      </details>
     </div>
     <div className="aq-controls">
       {!example && <LiveControl {...live} onWatchingChange={value => {
         onWatchingChange(value)
-        if (value) { setPlaying(false); setFollow(true); setHover(null) }
-        else setPlaying(false)
+        setHover(null)
       }} />}
-      <button className="aq-follow" aria-pressed={follow} onClick={followLatest}><span aria-hidden="true">●</span> {newRecords && !follow && watching ? 'Follow latest · ' + newRecords + ' new' : 'Follow latest'}</button>
+      <button className="aq-follow" aria-pressed={follow} onClick={followLatest}><span aria-hidden="true">●</span> {follow ? 'Following latest' : newRecords > 0 ? 'Follow latest · ' + newRecords + ' new' : 'Follow latest'}</button>
       <button onClick={togglePlay} disabled={!graph.nodes.length}>{playing ? 'Ⅱ Pause journey' : '▶ Play journey'}</button>
+      <div className="aq-step-controls">
+        <button aria-label="Previous step" disabled={!active || active.index === 0} onClick={() => stepBy(-1)}>‹</button>
+        <button aria-label="Next step" disabled={!active || active.index === graph.nodes.length - 1} onClick={() => stepBy(1)}>›</button>
+      </div>
       <label className="aq-scrub"><span className="aq-sr">Trail position</span>
         <input type="range" min={0} max={Math.max(0, graph.nodes.length - 1)} value={active?.index ?? 0}
           disabled={!graph.nodes.length} onChange={e => { const node = graph.nodes[Number(e.target.value)]; if (node) choose(node) }} />
       </label>
       <time className="aq-current" dateTime={active ? new Date(active.at).toISOString() : undefined}>{active ? clock(active.at) : '—'}</time>
+      <span className="aq-step-label">{active ? 'Turn ' + (active.turn + 1) + ' · Step ' + (active.index + 1) + ' / ' + graph.nodes.length : 'No step selected'}</span>
       <div className="aq-zoom" aria-label="Aquarium zoom">
         <button onClick={fitTurn} disabled={!active}>Fit turn</button>
         <button aria-label="Zoom out" disabled={zoom <= .55} onClick={() => setZoom(z => Math.max(.55, Math.round((z - .15) * 100) / 100))}>−</button>
@@ -310,8 +377,8 @@ function AquariumCanvas({ session, example, closeExample, duringRun, ...live }: 
     </div>
     <div className="aq-window">
       <div className="aq-scroll" ref={scroll} tabIndex={0} role="region" aria-label="Scrollable aquarium trail"
-        onScroll={onScroll} onWheel={() => { setFollow(false); setPlaying(false) }}
-        onTouchStart={() => { setFollow(false); setPlaying(false) }}
+        onScroll={onScroll} onWheel={stopFollowing}
+        onTouchStart={stopFollowing}
         onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerUp} onPointerCancel={pointerUp}
         onKeyDown={keyboard}>
         <div className="aq-world" style={worldStyle}>
@@ -329,7 +396,8 @@ function AquariumCanvas({ session, example, closeExample, duringRun, ...live }: 
               + (node.outcome ? ' · ' + node.outcome.label : '') + (node.inferred ? ' · inferred' : '')}
             aria-pressed={node.id === activeId} aria-describedby={(hover ?? focused) === node.id ? 'aq-tooltip' : undefined}
             onMouseEnter={() => setHover(node.id)} onMouseLeave={() => setHover(null)}
-            onFocus={() => setFocused(node.id)} onBlur={() => setFocused(null)} onClick={() => choose(node)}>
+            onFocus={() => setFocused(node.id)} onBlur={() => setFocused(null)}
+            onClick={e => choose(node, false, true, e.currentTarget)}>
             <Creature type={node.type}/><span className="aq-node-label">{node.label}</span>
             {node.outcome && <span className={'aq-node-outcome ' + node.outcome.tone}>{node.outcome.label}</span>}
           </button>)}
@@ -341,13 +409,25 @@ function AquariumCanvas({ session, example, closeExample, duringRun, ...live }: 
           {hovered && <div id="aq-tooltip" className="aq-tooltip" role="tooltip"
             style={tooltipPosition(hovered, viewport, zoom)}>
             <strong>{kindName(hovered)} <time>{clock(hovered.at)}</time></strong>
-            <p>{hovered.summary}</p>{hovered.status && <small>{hovered.status}</small>}
+            <p>{hovered.summary}</p><small>Select to inspect</small>{hovered.status && <small>{hovered.status}</small>}
             {hovered.grouped && <small>Grouped with the preceding message · relationship inferred</small>}
           </div>}
         </div>
       </div>
       {!graph.nodes.length && <div className="aq-empty">No recorded events in this session.</div>}
     </div>
+    {!follow && selection && !active && <p className="aq-source-note" role="status">Selected event no longer in the retained record. Follow latest to continue.</p>}
+    <div className={'aq-lower' + (inspector ? ' inspecting' : '')}>
+      {inspector && <AquariumInspector event={activeEvent} node={active} onClose={closeInspector}/>}
+      <AquariumActivity events={session.timelineEvents ?? session.events} selectedKey={selectedEvent?.key ?? active?.sourceKey}
+        onSelect={chooseRecord} allOpen={exampleAll} onAll={() => { setInspector(false); if (example) setExampleAll(v => !v); else onAll() }}/>
+    </div>
+    {exampleAll && example && <ActivityTimeline session={session}/>}
+    {!example && <div className="aq-source-footer">
+      <span>Session record · {sourceRemoved ? 'Last collected · container unavailable' : duringRun === false
+        ? 'File predates this run' : 'Association with this container run unverified'}</span>
+      {onSources && <button onClick={onSources}>Data sources</button>}
+    </div>}
     <div className="aq-caption">
       <span>Scroll in both directions or drag the water. Play journey to follow the fish.</span>
       <span>Bright bubbles show time order. Branches connect related requests. Dashed lines indicate inferred links. Time spacing is expanded.</span>
@@ -355,10 +435,12 @@ function AquariumCanvas({ session, example, closeExample, duringRun, ...live }: 
   </section>
 }
 
-export function AquariumView({ session: selectedSession, duringRun, ...live }: {
-  session?: Session; duringRun?: boolean | null
+export function AquariumView({ session: selectedSession, duringRun, selection, onSelect, onAll, visible, ...live }: {
+  session?: Session; duringRun?: boolean | null; selection: EventRef | null
+  onSelect: (ref: EventRef | null) => void; onAll: () => void; visible: boolean
 } & LiveProps) {
   const [example, setExample] = useState(false)
+  const [exampleSelection, setExampleSelection] = useState<EventRef | null>(null)
   const session = example ? aquariumExample : selectedSession
   if (!session) return <section className="aq-panel" aria-label="Session aquarium">
     <div className="aq-heading"><div><span className="aq-kicker">Session journey</span><h2>Aquarium</h2></div></div>
@@ -369,5 +451,7 @@ export function AquariumView({ session: selectedSession, duringRun, ...live }: {
     </div></div>
   </section>
   return <AquariumCanvas key={session.id} session={session} example={example} closeExample={() => setExample(false)}
-    duringRun={duringRun} {...live} />
+    openExample={() => { setExampleSelection(null); setExample(true) }}
+    duringRun={duringRun} selection={example ? exampleSelection : selection}
+    onSelect={example ? setExampleSelection : onSelect} onAll={onAll} visible={visible} {...live} />
 }

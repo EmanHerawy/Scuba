@@ -64,3 +64,26 @@ assert.match(files.nodes[0].summary, /main.ts/)
 assert.match(files.nodes[1].summary, /Environment file name/)
 assert.equal(files.nodes[1].inferred, false)
 console.log('Aquarium layout, chronology, branches and redaction passed')
+
+import { recordRef, nodeRef, resolveEvent, resolveNode } from '../app/aquarium-selection.ts'
+const original = aquariumExample.events[3]
+const ref = recordRef(original)
+const updated = { ...original, key: 900, result: 'New result' }
+const shifted = { ...aquariumExample, events: [updated] }
+assert.equal(resolveEvent(shifted, ref)?.key, 900)
+assert.equal(resolveNode(aquariumGraph(shifted), ref)?.sourceKey, 900)
+assert.equal(resolveEvent({ ...shifted, events: [{ ...original, input: 'different request' }] }, ref), undefined)
+assert.equal(resolveEvent({ ...shifted, events: [original, { ...original, key: 999 }] }, ref), undefined)
+assert.equal(resolveNode(aquariumGraph({ ...shifted, events: [original, { ...original, key: 999 }] }), ref), undefined)
+assert.equal(resolveNode(aquariumGraph({ ...shifted, events: [] }), ref), undefined)
+const identified = { ...original, sourceId: 'codex-call:test' }
+const enriched = { ...identified, key: 901, title: 'Updated tool', input: 'Updated arguments', result: 'Done' }
+assert.equal(resolveEvent({ ...shifted, events: [enriched] }, recordRef(identified))?.key, 901)
+assert.equal(resolveNode(aquariumGraph({ ...shifted, events: [enriched] }), recordRef(identified))?.sourceKey, 901)
+const hint = graph.nodes.find(n => n.inferred && n.type === 'read')
+assert.equal(resolveNode(graph, nodeRef(hint))?.sourceKey, hint.sourceKey)
+assert.equal(resolveNode(graph, nodeRef(hint))?.part, hint.part)
+assert.equal(original.approvalEvidence.decision, 'Approved')
+assert.equal(original.approvalEvidence.finishedAt - original.approvalEvidence.executionAt, 36)
+assert.equal(original.approvalEvidence.finishedAt - original.approvalEvidence.requestAt, 10132)
+console.log('Aquarium selection revalidation and example evidence passed')

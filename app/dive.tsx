@@ -3,6 +3,7 @@ import type { ReactNode } from 'react'
 import { AgentActivity } from './agent'
 import { AgentPassport } from './passport'
 import { AquariumView } from './aquarium'
+import type { EventRef as AquariumRef } from './aquarium-selection'
 import { parseSession } from './session'
 import { fetchPassport } from './passport-data'
 import type { PassportMetadata } from './passport-data'
@@ -424,12 +425,15 @@ export function Dive({ id, image, view, onViewChange, settingsRequest, removed, 
   const [passportError, setPassportError] = useState('')
   const [passportCheckedAt, setPassportCheckedAt] = useState<number>()
   const [watching, setWatching] = useState(true)
+  const [aquariumSelection, setAquariumSelection] = useState<AquariumRef | null>(null)
+  const [aquariumVisited, setAquariumVisited] = useState(false)
+  useEffect(() => { if (view === 'Aquarium') setAquariumVisited(true) }, [view])
   const passportTag = useRef<{ request: string; tag: string } | null>(null)
   const aquariumOpen = view === 'Aquarium'
   useEffect(() => {
     if (removed || gone) return
     const request = id + '|' + (selection ?? 'latest')
-    const paused = aquariumOpen && !watching
+    const paused = !watching
     if (paused && passportTag.current?.request === request) return
     if (passportTag.current?.request !== request) setPassportLoading(true)
     const controller = new AbortController()
@@ -468,7 +472,10 @@ export function Dive({ id, image, view, onViewChange, settingsRequest, removed, 
         })
         const unavailable = metadata.parseError || ['discovery_unavailable', 'read_unavailable', 'not_running'].includes(metadata.session_status)
         passportTag.current = parsed && response.etag ? { request, tag: response.etag } : null
-        if (parsed && metadata.session_key) setLoadedSession({ key: metadata.session_key, session: parsed })
+        if (parsed && metadata.session_key) {
+          setLoadedSession({ key: metadata.session_key, session: parsed })
+          if (!selection) setSelection(metadata.session_key)
+        }
         else if (!unavailable) setLoadedSession(undefined)
         setPassportCheckedAt(Date.now())
         setPassportError(unavailable ? 'The session source is unavailable. Previously shown data may be stale.' : '')
@@ -488,7 +495,11 @@ export function Dive({ id, image, view, onViewChange, settingsRequest, removed, 
   const activeKey = selection ?? sessionFiles[0]?.key ?? null
   const session = loadedSession?.key === activeKey ? loadedSession.session : undefined
   const activeFile = sessionFiles.find(file => file.key === activeKey)
-  const sessionControls = { files: sessionFiles, selection, activeKey, onSelect: setSelection }
+  function selectSession(key: string | null) {
+    if (key !== selection) setAquariumSelection(null)
+    setSelection(key); setWatching(true)
+  }
+  const sessionControls = { files: sessionFiles, selection, activeKey, onSelect: selectSession }
   const appliedManual = useRef(0)
   const appliedRefresh = useRef<number | undefined>(undefined)
   const loaded = useRef(false)
@@ -552,9 +563,13 @@ export function Dive({ id, image, view, onViewChange, settingsRequest, removed, 
     {(['Aquarium', 'Permissions'].includes(view) ||
       (view === 'Explore' && ['Activity', 'Tool calls', 'Commands', 'Files'].includes(explore))) &&
       <SessionSelect {...sessionControls} />}
-    {view === 'Aquarium' && <AquariumView session={session} duringRun={activeFile?.during_run}
-      sourceError={passportError} sourceRemoved={removed || gone} watching={watching}
-      onWatchingChange={setWatching} checkedAt={passportCheckedAt} />}
+    {(view === 'Aquarium' || aquariumVisited) && <div hidden={view !== 'Aquarium'}>
+      <AquariumView key={activeKey ?? 'none'} visible={view === 'Aquarium'} session={session} duringRun={activeFile?.during_run}
+        sourceError={passportError} sourceRemoved={removed || gone} watching={watching}
+        onWatchingChange={setWatching} checkedAt={passportCheckedAt} selection={aquariumSelection}
+        onSelect={setAquariumSelection} onAll={() => onViewChange('Sessions')}
+        onSources={() => onViewChange('Permissions')}/>
+    </div>}
     {view === 'Overview' && <AgentPassport overview={overview ?? passport?.container}
       session={session} passport={passport} loading={passportLoading} error={passportError}
       sessionControls={sessionControls}

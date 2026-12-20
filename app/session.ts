@@ -3,10 +3,16 @@ import type { FileAccess } from './access.ts'
 import { codeSteps, directStep, displayText, sensitiveInput, toolOutput } from './tool-record.ts'
 import type { ToolStep } from './tool-record.ts'
 
+export type ApprovalEvidence = {
+  decision: 'Approved' | 'Denied' | 'Pending'; actor?: string; method?: string
+  scope?: string; lifetime?: string; rule?: string; source?: string
+  requestAt?: number; checkAt?: number; decisionAt?: number; waitAt?: number; waitEndedAt?: number
+  executionAt?: number; finishedAt?: number; clock?: string
+}
 export type AgentEvent = {
-  key: number; at: number; kind: 'User request' | 'Assistant response' | 'Tool call' | 'Command'
+  key: number; at: number; sourceId?: string; kind: 'User request' | 'Assistant response' | 'Tool call' | 'Command'
   title: string; input: string; result?: string; completedAt?: number; exit?: number; execution?: boolean
-  parentKey?: number; access?: FileAccess[]; failed?: boolean; commandHint?: string; steps?: ToolStep[]; codeMode?: boolean; reportedByCode?: boolean
+  approvalEvidence?: ApprovalEvidence; parentKey?: number; access?: FileAccess[]; failed?: boolean; commandHint?: string; steps?: ToolStep[]; codeMode?: boolean; reportedByCode?: boolean
 }
 export type Session = {
   id: string; provider: 'Codex CLI' | 'Claude Code'; started?: number; mode?: string; model: string; cwd: string; version: string
@@ -157,7 +163,7 @@ export function parseSession(text: string): Session {
       const access = codeMode ? steps.flatMap(step => step.access) : fileAccess(name, raw)
       const hidden = steps.some(step => step.sensitive) || (!steps.length && sensitiveInput(raw))
       const title = codeMode ? 'Code-mode request' : name
-      const request: AgentEvent = { key: ordinal, kind: command ? 'Command' : 'Tool call', title,
+      const request: AgentEvent = { key: ordinal, sourceId: 'codex-call:' + call, kind: command ? 'Command' : 'Tool call', title,
         input: hidden ? '[content hidden]' : codeMode ? '[Code-mode source hidden]' : displayText(typeof raw === 'string' ? raw : JSON.stringify(raw ?? {})),
         at, steps, ...(codeMode ? { codeMode: true } : {}), ...(access.length ? { access } : {}),
         ...(shellHint(name, raw) ? { commandHint: shellHint(name, raw) } : {}) }
@@ -254,7 +260,8 @@ function parseClaude(text: string): Session {
         const access = fileAccess(block.name, block.input)
         const kind = block.name === 'Bash' ? 'Command' : 'Tool call'
         const step = directStep(block.name, block.input)
-        const request: AgentEvent = { key: ordinal * 1000 + index, kind, title: safe(block.name),
+        const request: AgentEvent = { key: ordinal * 1000 + index,
+          ...(block.id.length <= 256 ? { sourceId: 'claude-call:' + block.id } : {}), kind, title: safe(block.name),
           input: step.sensitive ? '[content hidden]' : displayText(JSON.stringify(block.input ?? {})),
           at, steps: [step], ...(access.length ? { access } : {}),
           ...(block.name === 'Bash' && shellHint('bash', block.input) ? { commandHint: shellHint('bash', block.input) } : {}) }

@@ -14,7 +14,13 @@ export const aquariumExample: Session = {
     { ...event(3, 8, 'Tool call', ''), title: 'Code-mode request', codeMode: true,
       steps: [directStep('exec_command', { cmd: 'cat status.txt' })] },
     { ...event(4, 17, 'Command', ''), title: 'Bash', steps: [command], access: command.access,
-      result: 'Example test failure', execution: true, exit: 1 },
-    event(5, 23, 'Assistant response', 'The tests failed. The issue is described in status.txt.')
+      result: 'Example test failure', execution: true, exit: 1,
+      completedAt: start + 27132, approvalEvidence: {
+        decision: 'Approved', actor: 'User', method: 'Interactive prompt', scope: 'Exact command',
+        lifetime: 'This session', rule: 'Bash(npm test)', source: 'Example linked permission record',
+        clock: 'example', requestAt: start + 17000, checkAt: start + 17005,
+        decisionAt: start + 27095, executionAt: start + 27096, finishedAt: start + 27132
+      } },
+    event(5, 29, 'Assistant response', 'The tests failed. The issue is described in status.txt.')
   ]
 }
