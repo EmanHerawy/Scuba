@@ -1,0 +1,44 @@
+/* Layout for inspectors that contain a header and a scrollable body. */
+dialog.data-modal { height: fit-content; overflow: hidden; }
+dialog.data-modal[open], .data-modal-surface { display: flex; flex-direction: column; }
+.data-modal-surface { min-height: 0; max-height: inherit; overflow: hidden; }
+dialog.data-modal .data-modal-header {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: clamp(14px, 2.5vw, 28px);
+  background: #162f3b;
+  border-bottom: 1px solid #385568;
+}
+dialog.data-modal .data-modal-header h3 { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+dialog.data-modal .data-modal-header button { flex: none; }
+dialog.data-modal .data-modal-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: clamp(16px, 2.5vw, 28px);
+}
+dialog.data-modal.dive-inspector { margin: auto; padding: 0; }
+dialog.data-modal .aq-inspector-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(175px, 100%), 1fr));
+  gap: 10px;
+  margin: 14px 0;
+}
+dialog.data-modal .aq-inspector-facts .aq-fact-pair {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid #385568;
+  border-radius: 9px;
+  background: #162f3b;
+}
+dialog.data-modal .aq-inspector-facts dt { font-size: .75rem; }
+dialog.data-modal .aq-inspector-facts dd { margin: 0; overflow-wrap: anywhere; }
+dialog.data-modal.aq-inspector pre { max-height: none; }
+dialog.data-modal.aq-inspector h4 { margin: 16px 0 6px; }

@@ -1,13 +1,12 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useId, useLayoutEffect, useRef, useState } from 'react'
 import type { AgentEvent, ApprovalEvidence } from './session'
 import type { AquariumNode } from './aquarium-layout'
 import { activityPreview, activityStatus, activityTitle } from './activity-presentation'
-import { ActivityIcon } from './activity-icon'
 import { sensitiveReasonLabels } from './access'
 import { displayText, sensitiveInput } from './tool-record'
 
 const stamp = (at?: number) => at != null && Number.isFinite(at) ? new Date(at).toLocaleString(undefined, { timeZoneName: 'short' }) : 'Unavailable'
-const safe = (text?: string) => !text ? 'Unavailable' : sensitiveInput(text) ? '[Sensitive content hidden]' : displayText(text)
+const safe = (text?: string) => !text ? 'Unavailable' : sensitiveInput(text) ? '[Content hidden]' : displayText(text)
 
 export function evidenceIntervals(e: ApprovalEvidence) {
   const delta = (a?: number, b?: number) => e.clock && a != null && b != null &&
@@ -17,41 +16,66 @@ export function evidenceIntervals(e: ApprovalEvidence) {
 }
 const duration = (ms?: number) => ms == null ? 'Unavailable' : ms >= 1000 ? (ms / 1000).toFixed(3) + ' s' : ms + ' ms'
 
+function InspectorFact({ label, children }: { label: string; children: React.ReactNode }) {
+  return <div className="aq-fact-pair"><dt>{label}</dt><dd>{children}</dd></div>
+}
+
 export function AquariumInspector({ event, node, onClose }: { event?: AgentEvent; node?: AquariumNode; onClose: () => void }) {
   const [tab, setTab] = useState('Overview')
-  const close = useRef<HTMLButtonElement>(null)
-  useLayoutEffect(() => { close.current?.focus({ preventScroll: true }) }, [])
+  const [compact, setCompact] = useState(() => window.matchMedia('(max-width: 760px)').matches)
+  const dialog = useRef<HTMLDialogElement>(null)
+  const heading = useRef<HTMLHeadingElement>(null)
+  const titleId = useId()
+  useLayoutEffect(() => {
+    const media = window.matchMedia('(max-width: 760px)')
+    const change = () => setCompact(media.matches)
+    media.addEventListener('change', change)
+    return () => media.removeEventListener('change', change)
+  }, [])
+  useLayoutEffect(() => {
+    const element = dialog.current
+    if (!element) return
+    if (compact) element.showModal()
+    else element.show()
+    heading.current?.focus({ preventScroll: true })
+    return () => { if (element.open) element.close() }
+  }, [compact])
   const evidence = event?.approvalEvidence
   const times = evidence ? evidenceIntervals(evidence) : undefined
   const input = event?.steps?.length ? event.steps.map(step => safe(step.request)).join('\n\n') : safe(event?.input)
   const title = event ? activityTitle(event) : 'Selected event'
-  return <section className="aq-inspector" aria-label="Event inspector">
-    <header><div><span className="aq-kicker">Inspector</span><h3>{node?.label ?? title}</h3></div>
-      <button ref={close} onClick={onClose}>Close</button></header>
+  return <dialog ref={dialog} className="aq-inspector" aria-labelledby={titleId}
+    onCancel={e => { e.preventDefault(); onClose() }}
+    onClick={e => { if (compact && e.target === e.currentTarget) onClose() }}>
+    <header className="aq-inspector-header"><div><span className="aq-kicker">Inspector</span><h3 ref={heading} id={titleId} tabIndex={-1}>{node?.label ?? title}</h3></div>
+      <button onClick={onClose}>Close</button></header>
+    <div className="aq-inspector-body">
     {!event || !node ? <p role="status">Selected event no longer in the retained record.</p> : <>
       <p className="aq-inspector-meta">{activityStatus(event) ?? 'Message recorded'} · Recorded {stamp(event.at)}</p>
       <nav aria-label="Inspector sections" className="aq-inspector-tabs">{['Overview', 'Input', 'Output', 'Access', 'Evidence'].map(name =>
         <button key={name} aria-pressed={tab === name} onClick={() => setTab(name)}>{name}</button>)}</nav>
       {tab === 'Overview' && <><dl className="aq-inspector-facts">
-        <dt>Request</dt><dd>{title}</dd><dt>Decision</dt><dd>{evidence?.decision ?? 'Unknown'}</dd>
-        <dt>Result</dt><dd>{node.outcome?.label ?? activityStatus(event) ?? 'Message recorded'}</dd>
-        <dt>Execution</dt><dd>{event.execution ? 'Reported' : 'Unavailable'}</dd>
+        <InspectorFact label="Request">{title}</InspectorFact>
+        <InspectorFact label="Decision">{evidence?.decision ?? 'Unknown'}</InspectorFact>
+        <InspectorFact label="Result">{node.outcome?.label ?? activityStatus(event) ?? 'Message recorded'}</InspectorFact>
+        <InspectorFact label="Execution">{event.execution ? 'Reported' : 'Unavailable'}</InspectorFact>
       </dl>{node.inferred && <p className="aq-inspector-note">{node.status}. Parent request shown below.</p>}
+        <h4>{node.inferred ? 'Parent request' : 'Recorded request'}</h4>
         <pre>{node.inferred ? node.summary : safe(event.input || event.steps?.[0]?.preview || event.title)}</pre></>}
       {tab === 'Input' && <><h4>Recorded input</h4><pre>{input}</pre></>}
       {tab === 'Output' && <><h4>Recorded output</h4><pre>{safe(event.result)}</pre>
         {event.completedAt != null && <p>Result recorded {stamp(event.completedAt)}</p>}</>}
       {tab === 'Access' && <><dl className="aq-inspector-facts">
-        <dt>Decision</dt><dd>{evidence?.decision ?? 'Unknown'}</dd>
-        <dt>Actor</dt><dd>{evidence?.actor ?? 'Unavailable'}</dd>
-        <dt>Method</dt><dd>{evidence?.method ?? 'Unavailable'}</dd>
-        <dt>Scope</dt><dd>{evidence?.scope ?? 'Unavailable'}</dd>
-        <dt>Lifetime</dt><dd>{evidence?.lifetime ?? 'Unavailable'}</dd>
-        {evidence?.rule && <><dt>Rule</dt><dd>{safe(evidence.rule)}</dd></>}
-        <dt>Source</dt><dd>{evidence?.source ?? 'Approval history unavailable'}</dd>
+        <InspectorFact label="Decision">{evidence?.decision ?? 'Unknown'}</InspectorFact>
+        <InspectorFact label="Actor">{evidence?.actor ?? 'Unavailable'}</InspectorFact>
+        <InspectorFact label="Method">{evidence?.method ?? 'Unavailable'}</InspectorFact>
+        <InspectorFact label="Scope">{evidence?.scope ?? 'Unavailable'}</InspectorFact>
+        <InspectorFact label="Lifetime">{evidence?.lifetime ?? 'Unavailable'}</InspectorFact>
+        {evidence?.rule && <InspectorFact label="Rule">{safe(evidence.rule)}</InspectorFact>}
+        <InspectorFact label="Source">{evidence?.source ?? 'Approval history unavailable'}</InspectorFact>
       </dl>
       {!!event.access?.length && <><h4>File requests</h4><ul>{event.access.map((access, i) => <li key={i}>
-        {access.operation} · {access.sensitive ? 'Sensitive name' : safe(access.target)}
+        {access.operation} · {access.sensitive ? 'Path hidden by name rule' : safe(access.target)}
         {access.inferred && ' · Inferred'}{access.sensitivityReason && ' · ' + sensitiveReasonLabels[access.sensitivityReason]}
       </li>)}</ul><p>Access and changes are unverified.</p></>}</>}
       {tab === 'Evidence' && <><h4>Source and timing</h4>
@@ -62,11 +86,11 @@ export function AquariumInspector({ event, node, onClose }: { event?: AgentEvent
             {([['Request recorded', evidence.requestAt], ['Permission check started', evidence.checkAt],
               ['Decision recorded', evidence.decisionAt], ['Execution started', evidence.executionAt],
               ['Execution finished', evidence.finishedAt]] as const).map(([label, at]) =>
-                at != null && <div className="aq-fact-pair" key={label}><dt>{label}</dt><dd>{stamp(at)}</dd></div>)}
-            <dt>Permission check</dt><dd>{duration(times?.check)}</dd>
-            {times?.wait != null && <><dt>User wait</dt><dd>{duration(times.wait)}</dd></>}
-            <dt>Execution</dt><dd>{duration(times?.execution)}</dd>
-            <dt>Total</dt><dd>{duration(times?.total)}</dd>
+                at != null && <InspectorFact key={label} label={label}>{stamp(at)}</InspectorFact>)}
+            <InspectorFact label="Permission check">{duration(times?.check)}</InspectorFact>
+            {times?.wait != null && <InspectorFact label="User wait">{duration(times.wait)}</InspectorFact>}
+            <InspectorFact label="Execution">{duration(times?.execution)}</InspectorFact>
+            <InspectorFact label="Total">{duration(times?.total)}</InspectorFact>
           </dl>
           <p>Source · {evidence.source ?? 'Unavailable'}</p>
         </> : <><p>Approval history unavailable.</p>
@@ -75,7 +99,8 @@ export function AquariumInspector({ event, node, onClose }: { event?: AgentEvent
         <p>Recorded outcomes and permission decisions are separate.</p>
       </>}
     </>}
-  </section>
+    </div>
+  </dialog>
 }
 
 export function AquariumActivity({ events, selectedKey, onSelect, onAll, allOpen }: {
