@@ -62,6 +62,7 @@ export function activityPreview(event: AgentEvent) {
 
 export function activityStatus(event: AgentEvent): string | undefined {
   if (!toolEvent(event)) return undefined
+  if (event.commandStatus === 'declined') return 'Execution declined'
   const status = outcome(event)
   if (event.execution && event.exit != null)
     return 'Exit ' + event.exit + (event.reportedByCode ? ' reported' : '')

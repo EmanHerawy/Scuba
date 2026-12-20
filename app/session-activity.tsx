@@ -91,7 +91,7 @@ function Operation({ event: e, locate, related, initialTab, original, reused }: 
         {([['Decision', p.decision], ['Actor', p.actor], ['Method', p.method], ['Applies to', p.scope],
           ['Lifetime', p.lifetime], ['Rule', p.rule], ['Source', p.source]] as [string, string | undefined][])
           .filter(([, value]) => value).map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
-      </dl> : <p>Approval history unavailable for this operation.</p>)}
+      </dl> : <p>{e.escalationRequested ? 'Sandbox escalation requested. ' : ''}Approval history unavailable for this operation.</p>)}
       {tab === 'Approval' && p?.prompts?.length ? <ul>{p.prompts.map((prompt, i) =>
         <li key={i}>Prompt · {new Date(prompt.presentedAt).toLocaleString()} · {new Date(prompt.respondedAt).toLocaleString()}</li>)}</ul> : null}
       {tab === 'Approval' && <div className="sa-links">

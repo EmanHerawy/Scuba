@@ -431,6 +431,45 @@ fn json_string_section(root: &Value, key: &str, label: &str, source: &str, field
     section
 }
 
+fn json_hooks(root: &Value, path: &str) -> Section {
+    let mut hooks = Section::new("hooks", "Hooks", path, "hooks");
+    match root.get("hooks") {
+        None => (),
+        Some(Value::Object(events)) => {
+            for (event, groups) in events {
+                let Some(event) = name(event) else {
+                    hooks.status = "partial".into();
+                    continue;
+                };
+                let Some(groups) = groups.as_array() else {
+                    hooks.status = "partial".into();
+                    continue;
+                };
+                for group in groups {
+                    let Some(entries) = group.get("hooks").and_then(Value::as_array) else {
+                        hooks.status = "partial".into();
+                        continue;
+                    };
+                    for hook in entries {
+                        if hooks.items.len() >= MAX_ITEMS {
+                            hooks.status = "partial".into();
+                            break;
+                        }
+                        let kind = hook
+                            .get("type")
+                            .and_then(Value::as_str)
+                            .and_then(name)
+                            .unwrap_or_else(|| "Unknown".into());
+                        hooks.item(event.clone(), &kind, None, "Declared");
+                    }
+                }
+            }
+        }
+        _ => hooks = hooks.failed("unsupported", "Hook declarations could not be interpreted."),
+    }
+    hooks
+}
+
 fn claude_settings(root: &Value, path: &str) -> Vec<Section> {
     let mut sections = vec![
         json_string_section(
@@ -467,42 +506,7 @@ fn claude_settings(root: &Value, path: &str) -> Vec<Section> {
     plugins.note =
         Some("Enablement is recorded in user settings. Installation is not verified.".into());
     sections.push(plugins);
-    let mut hooks = Section::new("hooks", "Hooks", path, "hooks");
-    match root.get("hooks") {
-        None => (),
-        Some(Value::Object(events)) => {
-            for (event, groups) in events {
-                let Some(event) = name(event) else {
-                    hooks.status = "partial".into();
-                    continue;
-                };
-                let Some(groups) = groups.as_array() else {
-                    hooks.status = "partial".into();
-                    continue;
-                };
-                for group in groups {
-                    let Some(entries) = group.get("hooks").and_then(Value::as_array) else {
-                        hooks.status = "partial".into();
-                        continue;
-                    };
-                    for hook in entries {
-                        if hooks.items.len() >= MAX_ITEMS {
-                            hooks.status = "partial".into();
-                            break;
-                        }
-                        let kind = hook
-                            .get("type")
-                            .and_then(Value::as_str)
-                            .and_then(name)
-                            .unwrap_or_else(|| "Unknown".into());
-                        hooks.item(event.clone(), &kind, None, "Declared");
-                    }
-                }
-            }
-        }
-        _ => hooks = hooks.failed("unsupported", "Hook declarations could not be interpreted."),
-    }
-    sections.push(hooks);
+    sections.push(json_hooks(root, path));
     sections
 }
 
@@ -533,7 +537,20 @@ fn claude_mcp(root: &Value, path: &str) -> Section {
 
 // A deliberately small TOML reader for the fields displayed here. Unsupported
 // syntax is reported as such. No configuration is executed or returned verbatim.
-type TomlFields = BTreeMap<Vec<String>, Option<String>>;
+#[derive(Clone, Debug)]
+enum TomlScalar {
+    Text(String),
+    Boolean(bool),
+}
+impl TomlScalar {
+    fn text(&self) -> Option<&str> {
+        match self {
+            Self::Text(value) => Some(value),
+            _ => None,
+        }
+    }
+}
+type TomlFields = BTreeMap<Vec<String>, Option<TomlScalar>>;
 
 fn quoted(s: &str) -> Option<(String, usize)> {
     let bytes = s.as_bytes();
@@ -663,12 +680,30 @@ fn parse_toml(text: &str) -> Option<TomlFields> {
     for line in &lines {
         if line.starts_with('[') {
             if line.starts_with("[[") {
-                return None;
+                let parts = dotted(line.strip_prefix("[[")?.strip_suffix("]]")?)?;
+                if parts.first().map(String::as_str) != Some("hooks") {
+                    return None;
+                }
+                fields.entry(vec!["hooks".into()]).or_insert(None);
+                table = parts;
+                continue;
             }
             table = dotted(line.strip_prefix('[')?.strip_suffix(']')?)?;
-            if table.first().is_some_and(|s| s == "mcp_servers") && table.len() == 2 {
+            if table.first().map(String::as_str) == Some("hooks") {
+                fields.entry(vec!["hooks".into()]).or_insert(None);
+            }
+            if table
+                .first()
+                .is_some_and(|s| s == "mcp_servers" || s == "plugins")
+                && table.len() == 2
+            {
                 fields.entry(table.clone()).or_insert(None);
             }
+            continue;
+        }
+        // Hook commands can contain arbitrary strings. Record the declaration
+        // without retaining its contents in the settings view.
+        if table.first().map(String::as_str) == Some("hooks") {
             continue;
         }
         let (key, value) = line.split_once('=')?;
@@ -707,7 +742,9 @@ fn parse_toml(text: &str) -> Option<TomlFields> {
             if !value[n..].trim().is_empty() {
                 return None;
             }
-            Some(s)
+            Some(TomlScalar::Text(s))
+        } else if value == "true" || value == "false" {
+            Some(TomlScalar::Boolean(value == "true"))
         } else {
             None
         };
@@ -717,7 +754,7 @@ fn parse_toml(text: &str) -> Option<TomlFields> {
     }
     Some(fields)
 }
-fn field<'a>(fields: &'a TomlFields, parts: &[&str]) -> Option<&'a Option<String>> {
+fn field<'a>(fields: &'a TomlFields, parts: &[&str]) -> Option<&'a Option<TomlScalar>> {
     fields.get(&parts.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>())
 }
 fn codex_value(
@@ -730,13 +767,14 @@ fn codex_value(
         .or_else(|| field(fields, &[key]));
     match value {
         None => Ok(None),
-        Some(Some(s)) => name(s).map(Some).ok_or(()),
-        Some(None) => Err(()),
+        Some(Some(TomlScalar::Text(s))) => name(s).map(Some).ok_or(()),
+        _ => Err(()),
     }
 }
 fn codex_config(fields: &TomlFields, path: &str) -> Vec<Section> {
     let profile = field(fields, &["profile"])
-        .and_then(Option::as_deref)
+        .and_then(Option::as_ref)
+        .and_then(TomlScalar::text)
         .and_then(name);
     let mut result = vec![];
     for (key, label, field_name) in [
@@ -795,6 +833,54 @@ fn codex_config(fields: &TomlFields, path: &str) -> Vec<Section> {
     }
     mcp.note = Some("User configuration only. Connection status is unknown.".into());
     result.push(mcp);
+    let mut plugins = Section::new("plugins", "Plugins", path, "plugins");
+    if field(fields, &["plugins"]).is_some() {
+        plugins = plugins.failed(
+            "unsupported",
+            "Inline plugin configuration could not be interpreted.",
+        );
+    }
+    let mut entries = BTreeMap::<String, Option<bool>>::new();
+    for (key, value) in fields {
+        if key.first().map(String::as_str) != Some("plugins") || key.len() < 2 {
+            continue;
+        }
+        let Some(plugin) = name(&key[1]) else {
+            plugins.status = "partial".into();
+            continue;
+        };
+        let enabled = if key.len() == 3 && key[2] == "enabled" {
+            match value {
+                Some(TomlScalar::Boolean(enabled)) => Some(*enabled),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        let entry = entries.entry(plugin).or_insert(None);
+        if enabled.is_some() {
+            *entry = enabled;
+        }
+    }
+    if entries.len() > MAX_ITEMS {
+        plugins = plugins.failed("partial", "The plugin list exceeds the display limit.");
+    } else {
+        for (plugin, enabled) in entries {
+            plugins.item(
+                plugin,
+                "Plugin",
+                None,
+                match enabled {
+                    Some(true) => "Enabled in settings",
+                    Some(false) => "Disabled in settings",
+                    None => "Enablement unknown",
+                },
+            );
+        }
+    }
+    plugins.note =
+        Some("User configuration only. Installation and runtime use are unverified.".into());
+    result.push(plugins);
     result
 }
 
@@ -1018,11 +1104,54 @@ fn skill_description(text: &str) -> (Option<String>, Option<String>) {
     }
     (title, description)
 }
+// Check only the first archive header. A missing optional directory is distinct
+// from a source that Docker could not inspect.
+async fn directory_present(docker: &Docker, id: &str, root: &str) -> Result<bool, Failure> {
+    if !safe_path(root) {
+        return Err(Failure::Unsupported);
+    }
+    let options = DownloadFromContainerOptionsBuilder::default()
+        .path(root)
+        .build();
+    let stream = docker.download_from_container(id, Some(options));
+    futures_util::pin_mut!(stream);
+    let mut header = Vec::new();
+    while let Some(chunk) = stream.next().await {
+        match chunk {
+            Ok(chunk) => {
+                let n = (512 - header.len()).min(chunk.len());
+                header.extend_from_slice(&chunk[..n]);
+                if header.len() == 512 {
+                    return if header[156] == b'5' {
+                        Ok(true)
+                    } else {
+                        Err(Failure::Unsupported)
+                    };
+                }
+            }
+            Err(error) => {
+                return match failure(error) {
+                    Failure::Removed => Ok(false),
+                    other => Err(other),
+                };
+            }
+        }
+    }
+    Err(Failure::Unavailable)
+}
+
 async fn skills(docker: &Docker, id: &str, root: &str) -> Section {
     let section = Section::new("skills", "Personal skills", root, "SKILL.md");
     let files = match find_files(docker, id, root, "SKILL.md", "4").await {
         Ok(files) => files,
-        Err(e) => return failure_section(section, e),
+        Err(e) => {
+            if matches!(directory_present(docker, id, root).await, Ok(false)) {
+                let mut missing = section;
+                missing.status = "unset".into();
+                return missing;
+            }
+            return failure_section(section, e);
+        }
     };
     let partial = files.len() > MAX_ITEMS;
     let records = stream::iter(
@@ -1073,6 +1202,75 @@ async fn skills(docker: &Docker, id: &str, root: &str) -> Section {
         section.note = Some("Some skill sources could not be inspected.".into());
     }
     section
+}
+
+async fn codex_hooks(docker: &Docker, id: &str, config: &str, inline: Option<bool>) -> Section {
+    let path = format!("{config}/hooks.json");
+    let mut section = match download(docker, id, &path).await {
+        Ok(text) => match serde_json::from_str::<Value>(&text) {
+            Ok(root) if root.is_object() => json_hooks(&root, &path),
+            _ => Section::new("hooks", "Hooks", &path, "hooks")
+                .failed("unsupported", "Hook declarations could not be interpreted."),
+        },
+        Err(Failure::Removed) => {
+            let mut section = Section::new("hooks", "Hooks", &path, "hooks");
+            section.status = "unset".into();
+            section
+        }
+        Err(e) => failure_section(Section::new("hooks", "Hooks", &path, "hooks"), e),
+    };
+    if inline == Some(true) {
+        if section.status == "unset" {
+            section.status = "ready".into();
+        }
+        section.item("Inline hooks".into(), "Configuration", None, "Declared");
+        if let Some(item) = section.items.last_mut() {
+            item.source = format!("{config}/config.toml");
+        }
+    } else if inline.is_none() && matches!(section.status.as_str(), "ready" | "unset") {
+        section.status = "partial".into();
+    }
+    section.note = Some("User hooks.json and base config.toml only. Trust, project hooks and runtime execution are unverified.".into());
+    section
+}
+
+async fn codex_skills(docker: &Docker, id: &str, home: &str, config: &str) -> Section {
+    let config_root = format!("{config}/skills");
+    let agents_root = format!("{home}/.agents/skills");
+    let (mut result, other) = tokio::join!(
+        skills(docker, id, &config_root),
+        skills(docker, id, &agents_root)
+    );
+    result.label = "Skills".into();
+    for item in &mut result.items {
+        if item.source.starts_with(&format!("{config_root}/.system/")) {
+            item.kind = "System skill".into();
+        }
+    }
+    let incomplete = |s: &Section| !matches!(s.status.as_str(), "ready" | "unset");
+    let any_available = result.status == "ready" || other.status == "ready";
+    let failed = incomplete(&result) || incomplete(&other);
+    let both_missing = result.status == "unset" && other.status == "unset";
+    result.items.extend(other.items);
+    result
+        .items
+        .sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.source.cmp(&b.source)));
+    let overflow = result.items.len() > MAX_ITEMS;
+    result.items.truncate(MAX_ITEMS);
+    result.status = if failed && !any_available {
+        "unavailable"
+    } else if failed || overflow {
+        "partial"
+    } else if both_missing {
+        "unset"
+    } else {
+        "ready"
+    }
+    .into();
+    result.note = Some(format!(
+        "Skill files checked in {config_root} and {agents_root}. Enablement and runtime use are unverified."
+    ));
+    result
 }
 
 async fn instructions(docker: &Docker, id: &str, root: &str, agent: Agent) -> Section {
@@ -1164,7 +1362,9 @@ pub(crate) fn timed_out(agent: Agent, profile: &Profile) -> Vec<Section> {
         ],
         Agent::Codex => &[
             ("mcp", "MCP servers", "mcp_servers"),
-            ("skills", "Personal skills", "skills"),
+            ("plugins", "Plugins", "plugins"),
+            ("hooks", "Hooks", "hooks"),
+            ("skills", "Skills", "SKILL.md"),
             ("instructions", "Instructions", "AGENTS.md"),
             ("approval", "Approval policy", "approval_policy"),
             ("sandbox", "Sandbox mode", "sandbox_mode"),
@@ -1259,17 +1459,22 @@ pub(crate) async fn read_settings(
             let result = download(docker, id, &path)
                 .await
                 .and_then(|s| parse_toml(&s).ok_or(Failure::Unsupported));
+            let inline_hooks = result
+                .as_ref()
+                .ok()
+                .map(|fields| field(fields, &["hooks"]).is_some());
             match result {
                 Ok(fields) => {
                     let mut values = codex_config(&fields, &path);
                     if let Some(selected) = field(&fields, &["profile"]) {
-                        let profile_name = selected.as_deref().filter(|s| {
-                            !s.is_empty()
-                                && s.len() <= 64
-                                && !s.contains("..")
-                                && s.bytes()
-                                    .all(|b| b.is_ascii_alphanumeric() || b"_-.".contains(&b))
-                        });
+                        let profile_name =
+                            selected.as_ref().and_then(TomlScalar::text).filter(|s| {
+                                !s.is_empty()
+                                    && s.len() <= 64
+                                    && !s.contains("..")
+                                    && s.bytes()
+                                        .all(|b| b.is_ascii_alphanumeric() || b"_-.".contains(&b))
+                            });
                         if let Some(profile_name) = profile_name {
                             let profile_path = format!("{config}/{profile_name}.config.toml");
                             let inline = fields.keys().any(|k| {
@@ -1284,6 +1489,7 @@ pub(crate) async fn read_settings(
                                                 "approval" => "approval_policy",
                                                 "sandbox" => "sandbox_mode",
                                                 "mcp" => "mcp_servers",
+                                                "plugins" => "plugins",
                                                 _ => continue,
                                             };
                                             if extra
@@ -1339,13 +1545,15 @@ pub(crate) async fn read_settings(
                         ("approval", "Approval policy", "approval_policy"),
                         ("sandbox", "Sandbox mode", "sandbox_mode"),
                         ("mcp", "MCP servers", "mcp_servers"),
+                        ("plugins", "Plugins", "plugins"),
                     ] {
                         sections.push(failure_section(Section::new(key, label, &path, field), e));
                     }
                 }
             }
+            sections.push(codex_hooks(docker, id, config, inline_hooks).await);
             sections.push(command_rules(docker, id, &format!("{config}/rules")).await);
-            sections.push(skills(docker, id, &format!("{home}/.agents/skills")).await);
+            sections.push(codex_skills(docker, id, home, config).await);
             sections.push(instructions(docker, id, config, agent).await);
         }
         Agent::Kimi => (),
@@ -1387,6 +1595,20 @@ mod tests {
         let sections = codex_config(&fields, "/home/agent/.codex/config.toml");
         assert_eq!(sections[0].value.as_deref(), Some("on-request"));
         assert_eq!(sections[2].items.len(), 2);
+        let hooks = parse_toml("[[hooks.SessionStart]]\nmatcher = \"startup\"\n[[hooks.SessionStart.hooks]]\ntype = \"command\"\ncommand = \"private-canary\"\n[features]\nhooks = true\n").unwrap();
+        assert!(field(&hooks, &["hooks"]).is_some());
+        assert!(!format!("{hooks:?}").contains("private-canary"));
+        let hook_json: Value = serde_json::from_str(r#"{"hooks":{"PreToolUse":[{"hooks":[{"type":"command","command":"private-canary"}]}]}}"#).unwrap();
+        let declared = json_hooks(&hook_json, "hooks.json");
+        assert_eq!(declared.items.len(), 1);
+        assert_eq!(declared.items[0].name, "PreToolUse");
+        assert!(!format!("{declared:?}").contains("private-canary"));
+        let plugins = parse_toml("[plugins.\"example@market\"]\nenabled = true\n[plugins.\"other@market\"]\nenabled = false\n").unwrap();
+        let sections = codex_config(&plugins, "config.toml");
+        let plugins = sections.iter().find(|s| s.key == "plugins").unwrap();
+        assert_eq!(plugins.items.len(), 2);
+        assert_eq!(plugins.items[0].state, "Enabled in settings");
+        assert_eq!(plugins.items[1].state, "Disabled in settings");
         let rules = parse_rules("prefix_rule(pattern=[\"git\", \"status\"], decision=\"allow\")\n# next\nprefix_rule(pattern=['git','push','--token','abc'], decision='prompt', justification='private')").unwrap();
         assert_eq!(rules[0], ("git status".into(), "allow".into()));
         assert!(!rules[1].0.contains("abc"));

@@ -207,6 +207,9 @@ export function accessEntries(records: AccessEvent[]) {
   return { files, network }
 }
 export const entryStatus = (event: AgentEvent) => {
+  if (event.commandStatus === 'declined') return 'Execution declined'
+  if (event.kind === 'Command' && event.execution && event.exit != null && !event.reportedByCode)
+    return 'Command exited ' + event.exit
   const result = outcome(event)
   return result === 'success' ? 'Success reported' : result === 'error' ? 'Error reported'
     : result === 'result' ? 'Result recorded' : 'No result recorded'

@@ -28,6 +28,16 @@ const completed = item => row('event_msg', { type: 'item_completed', item })
 const command = { type: 'CommandExecution', id: '1', exit_code: 0, status: 'completed' }
 assert.equal(parse(call, completed(command)).events[0].exit, 0)
 assert.equal(parse(call, completed({ ...command, status: 'declined' })).events[0].execution, undefined)
+const escalation = row('response_item', { type: 'function_call', name: 'exec_command',
+  arguments: JSON.stringify({ cmd: 'cat /etc/os-release', sandbox_permissions: 'require_escalated' }), call_id: 'escalation' })
+const declined = completed({ type: 'CommandExecution', id: 'escalation', status: 'declined' })
+const blocked = parse(escalation, declined).events[0]
+assert.equal(blocked.escalationRequested, true)
+assert.equal(blocked.commandStatus, 'declined')
+assert.equal(blocked.approvalEvidence.decision, 'Blocked')
+assert.equal(blocked.approvalEvidence.actor, undefined)
+assert.equal(parse(escalation, completed({ ...command, id: 'other', status: 'declined' })).events[0].approvalEvidence, undefined)
+assert.equal(parse(escalation, completed({ ...command, id: 'escalation' })).events[0].approvalEvidence, undefined)
 assert.throws(() => parseSession('x'.repeat(sessionFileLimit + 1)), /import limit/)
 const large = parse(...Array.from({ length: 400 }, () => row('event_msg', { type: 'user_message', message: 'synthetic' })))
 assert.equal(large.events.length, 300)

@@ -1,3 +1,4 @@
+import { entryStatus } from '../app/access-records.ts'
 import assert from 'node:assert/strict'
 import { accessEntries, fileTargets, recordedRoot, webTargets } from '../app/access-records.ts'
 import { fileTree, networkTree } from '../app/access-tree.ts'
@@ -39,3 +40,9 @@ assert.equal(files.length, 1)
 assert.equal(fileTree(files)[0].label, '/workspace/scuba')
 assert.equal(networkTree([{ event, target: urls[0] }])[0].label, 'localhost:3000')
 console.log('Access evidence tests passed')
+
+const commandRecord = { key: 1, at: 1, kind: 'Command', title: 'exec_command', input: '' }
+assert.equal(entryStatus({ ...commandRecord, commandStatus: 'declined' }), 'Execution declined')
+assert.equal(entryStatus({ ...commandRecord, execution: true, exit: 0 }), 'Command exited 0')
+assert.equal(entryStatus({ ...commandRecord, execution: true, exit: 1 }), 'Command exited 1')
+assert.equal(entryStatus({ ...commandRecord, execution: true, exit: 0, reportedByCode: true }), 'Success reported')

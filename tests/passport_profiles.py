@@ -27,7 +27,10 @@ FILES = {
     "/home/agent/.claude/plugins/installed_plugins.json": '{"plugins":{"sample@market":[{}]}}',
     "/home/agent/.claude/skills/example/SKILL.md": "---\nname: example\ndescription: Example skill\n---\nsecret-canary",
     "/home/agent/.claude/CLAUDE.md": "secret-canary",
-    "/home/other/.codex/config.toml": 'profile = "work"\napproval_policy = "never"\nsandbox_mode = "workspace-write"\n[mcp_servers.docs]\ncommand = "secret-canary"\n',
+    "/home/other/.codex/config.toml": 'profile = "work"\napproval_policy = "never"\nsandbox_mode = "workspace-write"\n[mcp_servers.docs]\ncommand = "secret-canary"\n[plugins."sample@market"]\nenabled = true\n[[hooks.SessionStart]]\nmatcher = "startup"\n[[hooks.SessionStart.hooks]]\ntype = "command"\ncommand = "secret-canary"\n',
+    "/home/other/.codex/skills/.system/example/SKILL.md": "---\nname: example-system\ndescription: System example\n---\nsecret-canary",
+    "/home/other/.agents/skills/personal/SKILL.md": "---\nname: personal-example\ndescription: Personal example\n---\nsecret-canary",
+    "/home/other/.codex/hooks.json": json.dumps({"hooks": {"PreToolUse": [{"hooks": [{"type": "command", "command": "secret-canary"}]}]}}),
     "/home/other/.codex/work.config.toml": 'approval_policy = "on-request"\n',
     "/home/other/.codex/rules/default.rules": 'prefix_rule(pattern=["git","status"], decision="allow")\nprefix_rule(pattern=["git","push","secret-canary"], decision="prompt")',
     "/home/other/.codex/AGENTS.md": "secret-canary",
@@ -171,6 +174,12 @@ def main():
                     assert settings["approval"]["value"] == "on-request"
                     assert settings["sandbox"]["value"] == "workspace-write"
                     assert [i["state"] for i in settings["rules"]["items"]] == ["allow", "prompt"]
+                    assert [(i["name"], i["kind"]) for i in settings["skills"]["items"]] == [
+                        ("example-system", "System skill"), ("personal-example", "Skill")]
+                    assert [(i["name"], i["state"]) for i in settings["plugins"]["items"]] == [
+                        ("sample@market", "Enabled in settings")]
+                    assert [i["name"] for i in settings["hooks"]["items"]] == ["PreToolUse", "Inline hooks"]
+                    assert settings["hooks"]["items"][1]["source"] == "/home/other/.codex/config.toml"
                     assert "allow" not in settings and "deny" not in settings
                     assert codex["session_files"][0]["workspace"] == "/other"
                     assert "secret-canary" not in json.dumps(codex)

@@ -14,6 +14,7 @@ import type { Session } from './session'
 import { NetworkView } from './network-view'
 import { SessionGroups, SessionSelect } from './session-groups'
 import { ActivityTimeline } from './activity-timeline'
+import { SessionSources } from './session-sources'
 import './dive.css'
 
 type Log = { stream: string; source_at: string | null; text: string; truncated: boolean }
@@ -646,6 +647,11 @@ export function Dive({ id, agent, engine, image, view, onViewChange, settingsReq
             <dt>Last recorded model</dt><dd>{session.model || missing}</dd>
             <dt>Recorded workspace</dt><dd>{session.cwd || missing}</dd>
           </dl>
+          <details className="scuba-session-sources"><summary>Data sources</summary>
+            <SessionSources session={session} records={session.timelineEvents ?? session.events}
+              checkedAt={passportCheckedAt} settings={passport?.settings}
+              settingsCheckedAt={settingsCheckedAt} duringRun={activeFile?.during_run}/>
+          </details>
           <ActivityTimeline key={session.id} session={session} />
         </> : <p role="status">{passportLoading ? 'Loading selected session…' : passportError || 'Session unavailable.'}</p>}
       </SessionGroups> : <p role="status">{passportLoading ? 'Discovering sessions…' : passportError || 'No session files found.'}</p>}

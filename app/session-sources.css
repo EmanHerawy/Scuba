@@ -1,0 +1,16 @@
+.session-sources { display: grid; gap: 6px; margin-bottom: 14px; }
+.session-sources > details { border: 1px solid #385568; background: #102630; border-radius: 8px; padding: 9px 12px; }
+.session-sources > details > summary { display: flex; align-items: baseline; gap: 10px; cursor: pointer; }
+.session-sources > details > summary::before { content: '▸'; color: #83ead0; }
+.session-sources > details[open] > summary::before { content: '▾'; }
+.session-sources > details > summary span { color: #b7cbd6; font-size: .85rem; }
+.session-sources > details > summary strong { margin-inline-start: auto; text-align: end; font-size: .82rem; color: #a0ecd9; font-weight: 600; }
+.session-sources p, .session-source-setting li { color: #b7cbd6; font-size: .8rem; }
+.session-source-setting { border-top: 1px solid #385568; padding-top: 4px; }
+.session-source-setting ul { padding-inline-start: 20px; }
+
+.scuba-session-sources > summary { cursor: pointer; color: #a0ecd9; }
+.scuba-session-sources .session-sources { margin-top: 10px; }
+.session-sources .session-facts { display: grid; gap: 4px; font-size: .8rem; }
+.session-sources .session-facts > div { display: flex; gap: 10px; }
+.session-sources .session-facts dd { margin: 0; }

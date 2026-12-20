@@ -1,3 +1,5 @@
+import { readObservability } from './session-observability.ts'
+import type { SessionObservability } from './session-observability.ts'
 import { fileAccess } from './access.ts'
 import { codeFileHints, codeWebHints, fileTargets, recordedRoot, webCallTargets, webTargets } from './access-records.ts'
 import type { Destination, FileTarget } from './access-records.ts'
@@ -6,7 +8,7 @@ import { codeSteps, directStep, displayText, sensitiveInput, toolOutput } from '
 import type { ToolStep } from './tool-record.ts'
 
 export type ApprovalEvidence = {
-  decision: 'Approved' | 'Denied' | 'Pending'; actor?: string; method?: string
+  decision: 'Approved' | 'Denied' | 'Pending' | 'Blocked'; actor?: string; method?: string
   scope?: string; lifetime?: string; rule?: string; source?: string
   requestAt?: number; checkAt?: number; decisionAt?: number; waitAt?: number; waitEndedAt?: number
   executionAt?: number; finishedAt?: number; clock?: string
@@ -14,12 +16,14 @@ export type ApprovalEvidence = {
 export type AgentEvent = {
   key: number; at: number; sourceId?: string; kind: 'User request' | 'Assistant response' | 'Tool call' | 'Command'
   title: string; input: string; result?: string; completedAt?: number; exit?: number; execution?: boolean
+  commandStatus?: 'declined'; escalationRequested?: boolean
   fileTargets?: FileTarget[]; webTargets?: Destination[]
   approvalEvidence?: ApprovalEvidence; parentKey?: number; access?: FileAccess[]; failed?: boolean; commandHint?: string; steps?: ToolStep[]; codeMode?: boolean; reportedByCode?: boolean
 }
 export type Session = {
   id: string; provider: 'Codex CLI' | 'Claude Code'; started?: number; mode?: string; model: string; cwd: string; version: string
   approvalPolicy: string; approvalDetails?: string[]; sandbox: string; agentNetwork?: string; events: AgentEvent[]; timelineEvents?: AgentEvent[]; limited: boolean
+  observability?: SessionObservability; settingsAt?: number
   summary?: { requests: number; results: number; errors: number; unknown: number; user: number; assistant: number; changes: number }
 }
 
@@ -122,6 +126,7 @@ export function parseSession(text: string): Session {
     }
     if (!session.id || !Number.isFinite(at)) continue
     if (row.type === 'turn_context') {
+      session.settingsAt = at
       session.model = safe(payload.model)
       session.cwd = safe(payload.cwd) || session.cwd
       const approval = record(payload.approval_policy)
@@ -168,6 +173,17 @@ export function parseSession(text: string): Session {
     const call = typeof payload.call_id === 'string' && payload.call_id.length <= 256 ? payload.call_id : ''
     const event = calls.get(call)
     if (item.type === 'CommandExecution' && typeof item.id === 'string' && calls.get(item.id)?.kind === 'Command'
+      && item.status === 'declined') {
+      const command = calls.get(item.id)!
+      command.commandStatus = 'declined'
+      command.completedAt = at
+      // A declined command can be blocked by policy or by a reviewer. The
+      // session record does not identify the actor or the approval timing.
+      if (command.escalationRequested) command.approvalEvidence = {
+        decision: 'Blocked', method: 'Sandbox escalation requested', source: 'Codex command status: declined'
+      }
+    }
+    if (item.type === 'CommandExecution' && typeof item.id === 'string' && calls.get(item.id)?.kind === 'Command'
       && (item.status === 'completed' || item.status === 'failed')
       && typeof item.exit_code === 'number' && Number.isInteger(item.exit_code)) {
       const command = calls.get(item.id)!
@@ -198,6 +214,11 @@ export function parseSession(text: string): Session {
         at, steps, ...(targets.length ? { fileTargets: targets } : {}),
         ...(destinations.length ? { webTargets: destinations } : {}), ...(codeMode ? { codeMode: true } : {}), ...(access.length ? { access } : {}),
         ...(shellHint(name, raw) ? { commandHint: shellHint(name, raw) } : {}) }
+      let args: Record<string, unknown> = {}
+      if (command) {
+        try { args = record(typeof raw === 'string' ? JSON.parse(raw) : raw) } catch { /* unsupported arguments */ }
+        if (args.sandbox_permissions === 'require_escalated') request.escalationRequested = true
+      }
       calls.set(call, request)
       session.events.push(request)
     } else if (event && row.type === 'response_item' && (payload.type === 'function_call_output' || payload.type === 'custom_tool_call_output') && event.result === undefined) {
@@ -236,6 +257,7 @@ export function parseSession(text: string): Session {
     session.events.length = 300
     session.limited = true
   }
+  session.observability = readObservability(text, session.provider, session.id)
   return session
 }
 
@@ -266,6 +288,7 @@ function parseClaude(text: string): Session {
     session.cwd = safe(row.cwd) || session.cwd
     workspaceRoot ??= recordedRoot(row.cwd)
     session.mode = safe(row.permissionMode) || session.mode
+    if (typeof row.permissionMode === 'string') session.settingsAt = at
     const message = record(row.message)
     session.model = safe(message.model) || session.model
     const content = message.content
@@ -332,5 +355,6 @@ function parseClaude(text: string): Session {
     ...session.events.filter(event => event.kind === 'Tool call' || event.kind === 'Command').slice(0, 300),
   ].sort((a, b) => b.at - a.at || b.key - a.key)
   if (session.events.length > 300) { session.events.length = 300; session.limited = true }
+  session.observability = readObservability(text, session.provider, session.id)
   return session
 }
