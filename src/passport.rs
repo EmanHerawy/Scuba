@@ -1,3 +1,4 @@
+use super::passport_settings;
 use super::{App, Failure, connect, failure, valid_id};
 use axum::{
     Json,
@@ -31,9 +32,9 @@ pub(crate) struct SessionPath {
     path: String,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
-enum Agent {
+pub(crate) enum Agent {
     Codex,
     Claude,
     Kimi,
@@ -53,11 +54,19 @@ struct SessionEntry {
     session_id: Option<String>,
     modified_ms: u64,
     during_run: bool,
+    title: Option<String>,
+    workspace: Option<String>,
+    metadata_checked: bool,
 }
 
 #[derive(Default, Deserialize)]
 pub(crate) struct AutoQuery {
     selection: Option<String>,
+    agent: Option<Agent>,
+    engine: Option<String>,
+    profile: Option<String>,
+    catalog: Option<bool>,
+    settings: Option<bool>,
 }
 
 #[derive(Serialize)]
@@ -66,6 +75,10 @@ pub(crate) struct Passport {
     configured_image: Option<String>,
     agent: Option<Agent>,
     identity_source: Option<&'static str>,
+    profile: Option<passport_settings::Profile>,
+    profile_options: Vec<String>,
+    settings: Vec<passport_settings::Section>,
+    settings_checked: bool,
     started_at: Option<String>,
     session_status: &'static str,
     session_count: usize,
@@ -75,6 +88,39 @@ pub(crate) struct Passport {
     session_during_run: Option<bool>,
     session_limited: bool,
     session_text: Option<String>,
+}
+
+// Read command names and users without collecting process arguments.
+async fn observed_agents(docker: &Docker, id: &str) -> Option<Vec<(Agent, Option<String>)>> {
+    use bollard::query_parameters::TopOptionsBuilder;
+    let options = TopOptionsBuilder::default()
+        .ps_args("-eo pid,user,comm")
+        .build();
+    let top = docker.top_processes(id, Some(options)).await.ok()?;
+    let titles = top.titles?;
+    let command = titles.iter().position(|s| s == "COMMAND" || s == "COMM")?;
+    let user = titles.iter().position(|s| s == "USER" || s == "UID")?;
+    let rows = top.processes?;
+    if rows.len() > 512 {
+        return None;
+    }
+    Some(
+        rows.into_iter()
+            .filter_map(|row| {
+                let agent = agent_name(row.get(command)?)?;
+                let user = row
+                    .get(user)
+                    .filter(|s| {
+                        !s.is_empty()
+                            && s.len() <= 64
+                            && s.bytes()
+                                .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))
+                    })
+                    .cloned();
+                Some((agent, user))
+            })
+            .collect(),
+    )
 }
 
 fn valid_path(path: &str) -> bool {
@@ -127,7 +173,7 @@ fn safe_image(image: String) -> Option<String> {
 
 // The command and all arguments are fixed by Scuba, except for a validated
 // session path passed as a separate argument to head/tail. No shell is used.
-async fn exec_bytes(
+pub(crate) async fn exec_bytes(
     docker: &Docker,
     id: &str,
     cmd: Vec<String>,
@@ -174,14 +220,14 @@ async fn exec_bytes(
     Ok(bytes)
 }
 
-fn parse_files(bytes: &[u8], agent: Agent, started_ms: Option<u64>) -> Vec<SessionFile> {
+fn parse_files(
+    bytes: &[u8],
+    agent: Agent,
+    started_ms: Option<u64>,
+    prefix: &str,
+) -> Vec<SessionFile> {
     let Ok(text) = std::str::from_utf8(bytes) else {
         return vec![];
-    };
-    let prefix = match agent {
-        Agent::Codex => "/home/agent/.codex/sessions/",
-        Agent::Claude => "/home/agent/.claude/projects/",
-        Agent::Kimi => return vec![],
     };
     let mut files: Vec<_> = text
         .lines()
@@ -193,7 +239,7 @@ fn parse_files(bytes: &[u8], agent: Agent, started_ms: Option<u64>) -> Vec<Sessi
             if !modified.is_finite()
                 || modified < 0.0
                 || !path.starts_with(prefix)
-                || !valid_path(path)
+                || !scoped_session_path(path, prefix, agent)
                 || size == 0
             {
                 return None;
@@ -223,20 +269,44 @@ fn parse_files(bytes: &[u8], agent: Agent, started_ms: Option<u64>) -> Vec<Sessi
     files
 }
 
+fn scoped_session_path(path: &str, root: &str, agent: Agent) -> bool {
+    let Some(relative) = path.strip_prefix(root) else {
+        return false;
+    };
+    relative.starts_with('/')
+        && path.len() <= 1024
+        && path.ends_with(".jsonl")
+        && path.split('/').skip(1).all(|part| {
+            !part.is_empty()
+                && part != "."
+                && part != ".."
+                && part
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+        })
+        && !path.contains("/subagents/")
+        && (agent != Agent::Codex
+            || path
+                .rsplit('/')
+                .next()
+                .is_some_and(|n| n.starts_with("rollout-")))
+}
+
 async fn discover_files(
     docker: &Docker,
     id: &str,
     agent: Agent,
     started_ms: Option<u64>,
+    config_home: &str,
 ) -> Result<Vec<SessionFile>, Failure> {
     let (root, pattern) = match agent {
-        Agent::Codex => ("/home/agent/.codex/sessions", "rollout-*.jsonl"),
-        Agent::Claude => ("/home/agent/.claude/projects", "*.jsonl"),
+        Agent::Codex => (format!("{config_home}/sessions"), "rollout-*.jsonl"),
+        Agent::Claude => (format!("{config_home}/projects"), "*.jsonl"),
         Agent::Kimi => return Err(Failure::Unsupported),
     };
     let cmd = [
         "/usr/bin/find",
-        root,
+        &root,
         "-maxdepth",
         "8",
         "-type",
@@ -244,18 +314,18 @@ async fn discover_files(
         "-name",
         pattern,
         "-printf",
-        "%T@\t%s\t%p\n",
+        "%T@\\t%s\\t%p\\n",
     ]
     .into_iter()
     .map(str::to_owned)
     .collect();
     let bytes = exec_bytes(docker, id, cmd, DISCOVERY_LIMIT).await?;
-    Ok(parse_files(&bytes, agent, started_ms))
+    Ok(parse_files(&bytes, agent, started_ms, &root))
 }
 
 // Docker returns a tar archive for a single file. Reject directories, links
 // and unexpected names before reading its contents.
-fn entry_size(header: &[u8], expected: &str) -> Option<usize> {
+pub(crate) fn entry_size(header: &[u8], expected: &str) -> Option<usize> {
     if header.len() < 512 || !matches!(header[156], 0 | b'0') {
         return None;
     }
@@ -272,7 +342,17 @@ fn entry_size(header: &[u8], expected: &str) -> Option<usize> {
 }
 
 async fn read_file(docker: &Docker, id: &str, path: &str) -> Result<(String, bool), Failure> {
-    if !valid_path(path) {
+    if path.len() > 1024
+        || !path.ends_with(".jsonl")
+        || !path.split('/').skip(1).all(|part| {
+            !part.is_empty()
+                && part != "."
+                && part != ".."
+                && part
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+        })
+    {
         return Err(Failure::Unsupported);
     }
     let expected = path.rsplit('/').next().ok_or(Failure::Unsupported)?;
@@ -357,6 +437,154 @@ async fn read_file(docker: &Docker, id: &str, path: &str) -> Result<(String, boo
     Err(Failure::Unavailable)
 }
 
+// Read a bounded header only after a profile has been selected. No transcript
+// text is returned to the inventory or session catalog.
+async fn session_header(
+    docker: &Docker,
+    id: &str,
+    path: &str,
+    agent: Agent,
+    session_id: Option<&str>,
+) -> Result<(Option<String>, Option<String>), Failure> {
+    let expected = path.rsplit('/').next().ok_or(Failure::Unsupported)?;
+    let options = DownloadFromContainerOptionsBuilder::default()
+        .path(path)
+        .build();
+    let stream = docker.download_from_container(id, Some(options));
+    futures_util::pin_mut!(stream);
+    let mut bytes = Vec::new();
+    const HEADER: usize = 64 * 1024;
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.map_err(failure)?;
+        let take = (HEADER + 512).saturating_sub(bytes.len()).min(chunk.len());
+        bytes.extend_from_slice(&chunk[..take]);
+        if bytes.len() >= 512 {
+            let size = entry_size(&bytes, expected).ok_or(Failure::Unsupported)?;
+            if bytes.len() >= size.min(HEADER) + 512 {
+                break;
+            }
+        }
+    }
+    if bytes.len() < 512 {
+        return Err(Failure::Unavailable);
+    }
+    let size = entry_size(&bytes, expected).ok_or(Failure::Unsupported)?;
+    let body = &bytes[512..bytes.len().min(512 + size)];
+    let valid = std::str::from_utf8(body)
+        .map(|s| s.len())
+        .unwrap_or_else(|e| e.valid_up_to());
+    let text = std::str::from_utf8(&body[..valid]).map_err(|_| Failure::Unsupported)?;
+    let mut title = None;
+    let mut cwd = None;
+    for line in text.lines().take(150) {
+        let Ok(row) = serde_json::from_str::<serde_json::Value>(line) else {
+            continue;
+        };
+        let payload = &row["payload"];
+        let recorded_id = match agent {
+            Agent::Codex if row["type"] == "session_meta" => payload["id"].as_str(),
+            Agent::Claude => row["sessionId"].as_str(),
+            _ => None,
+        };
+        if let (Some(expected), Some(actual)) = (session_id, recorded_id)
+            && !expected.eq_ignore_ascii_case(actual)
+        {
+            return Err(Failure::Unsupported);
+        }
+        let (candidate_title, candidate_cwd) = match agent {
+            Agent::Codex => (
+                if row["type"] == "session_meta" {
+                    payload["title"].as_str()
+                } else if payload["type"] == "thread_name_updated" {
+                    payload["thread_name"].as_str()
+                } else {
+                    None
+                },
+                if row["type"] == "session_meta" {
+                    payload["cwd"].as_str()
+                } else {
+                    None
+                },
+            ),
+            Agent::Claude => (
+                if row["type"] == "custom-title" {
+                    row["customTitle"].as_str()
+                } else if row["type"] == "summary" {
+                    row["summary"].as_str()
+                } else {
+                    None
+                },
+                row["cwd"].as_str(),
+            ),
+            Agent::Kimi => (None, None),
+        };
+        let safe = |s: &str, max: usize| {
+            let lower = s.to_ascii_lowercase();
+            (!s.is_empty()
+                && s.len() <= max
+                && !s.chars().any(char::is_control)
+                && ![
+                    "token",
+                    "password",
+                    "secret",
+                    "credential",
+                    "api_key",
+                    "sk-",
+                    "ghp_",
+                ]
+                .iter()
+                .any(|p| lower.contains(p)))
+            .then(|| s.to_owned())
+        };
+        if let Some(value) = candidate_title.and_then(|s| safe(s, 100)) {
+            title = Some(value);
+        }
+        if cwd.is_none() {
+            cwd = candidate_cwd.and_then(|s| safe(s, 512));
+        }
+    }
+    Ok((title, cwd))
+}
+
+type HeaderKey = (String, String, Option<String>, String, u64, u64);
+type HeaderData = (Option<String>, Option<String>);
+static HEADER_CACHE: std::sync::OnceLock<
+    std::sync::Mutex<std::collections::HashMap<HeaderKey, HeaderData>>,
+> = std::sync::OnceLock::new();
+
+async fn cached_header(
+    docker: &Docker,
+    engine: &str,
+    id: &str,
+    started: Option<&str>,
+    file: &SessionFile,
+    agent: Agent,
+) -> Option<HeaderData> {
+    let key = (
+        engine.to_owned(),
+        id.to_owned(),
+        started.map(str::to_owned),
+        file.path.clone(),
+        file.modified_ms,
+        file.size,
+    );
+    let cache = HEADER_CACHE.get_or_init(Default::default);
+    if let Some(value) = cache.lock().ok().and_then(|c| c.get(&key).cloned()) {
+        return Some(value);
+    }
+    let session_id = filename_session_id(file);
+    let value = session_header(docker, id, &file.path, agent, session_id.as_deref())
+        .await
+        .ok()?;
+    if let Ok(mut cache) = cache.lock() {
+        if cache.len() >= 4096 {
+            cache.clear();
+        }
+        cache.insert(key, value.clone());
+    }
+    Some(value)
+}
+
 // The tag identifies the discovered file revision without exposing its path.
 // Keys select only files found by discovery. Paths stay on the server.
 fn file_key(file: &SessionFile) -> String {
@@ -392,6 +620,12 @@ fn revision_tag(file: &SessionFile, files: &[SessionFile], passport: &Passport) 
     passport.agent.hash(&mut hash);
     passport.configured_image.hash(&mut hash);
     passport.session_count.hash(&mut hash);
+    serde_json::to_string(&passport.profile)
+        .unwrap_or_default()
+        .hash(&mut hash);
+    serde_json::to_string(&passport.settings)
+        .unwrap_or_default()
+        .hash(&mut hash);
     for entry in files {
         entry.path.hash(&mut hash);
         entry.modified_ms.hash(&mut hash);
@@ -421,6 +655,12 @@ pub(crate) async fn auto(
     let docker = connect(app.endpoint.as_deref().map_err(|error| *error)?)?;
     tokio::time::timeout(Duration::from_secs(20), async move {
         let docker = docker.negotiate_version().await.map_err(failure)?;
+        if let Some(expected) = query.engine.as_deref() {
+            let info = docker.info().await.map_err(failure)?;
+            if info.id.as_deref() != Some(expected) {
+                return Err(Failure::Unavailable);
+            }
+        }
         let detail = docker
             .inspect_container(
                 &id,
@@ -438,9 +678,18 @@ pub(crate) async fn auto(
             .and_then(|e| e.first())
             .and_then(|s| agent_name(s));
         let hint = image.as_deref().and_then(image_agent);
-        let agent = entry.or(hint);
-        let source = if entry.is_some() {
+        let processes = observed_agents(&docker, &id).await.unwrap_or_default();
+        if query
+            .agent
+            .is_some_and(|a| Some(a) != entry && !processes.iter().any(|(seen, _)| *seen == a))
+        {
+            return Err(Failure::Unavailable);
+        }
+        let agent = query.agent.or(entry);
+        let source = if agent.is_some() && agent == entry {
             Some("Container entrypoint")
+        } else if agent.is_some() {
+            Some("Process seen")
         } else if hint.is_some() {
             Some("Configured image")
         } else {
@@ -461,6 +710,10 @@ pub(crate) async fn auto(
             configured_image: image,
             agent,
             identity_source: source,
+            profile: None,
+            profile_options: vec![],
+            settings: vec![],
+            settings_checked: false,
             started_at,
             session_status: "unsupported",
             session_count: 0,
@@ -478,7 +731,64 @@ pub(crate) async fn auto(
             result.session_status = "not_running";
             return Ok(Json(result).into_response());
         }
-        let files = match discover_files(&docker, &id, agent, started_ms).await {
+        let users = Some(
+            processes
+                .iter()
+                .filter(|(seen, _)| *seen == agent)
+                .filter_map(|(_, user)| user.clone())
+                .collect::<std::collections::BTreeSet<_>>()
+                .into_iter()
+                .collect::<Vec<_>>(),
+        );
+        let configured = config
+            .and_then(|c| c.user.as_deref())
+            .and_then(|s| s.split(':').next())
+            .filter(|s| !s.is_empty());
+        let mut options = users.unwrap_or_default();
+        if options.is_empty() {
+            if let Some(user) = configured {
+                options.push(user.to_owned());
+            }
+        }
+        result.profile_options = options.clone();
+        let user = match query.profile.as_deref() {
+            Some(user) if options.iter().any(|u| u == user) => Some(user),
+            Some(_) => return Err(Failure::Unsupported),
+            None if options.len() > 1 => {
+                result.session_status = "selection_required";
+                return Ok(Json(result).into_response());
+            }
+            None => options.first().map(String::as_str),
+        };
+        let profile = passport_settings::resolve_profile(
+            &docker,
+            &id,
+            agent,
+            user,
+            configured,
+            config.and_then(|c| c.env.as_ref()),
+        )
+        .await;
+        if query.settings != Some(false) {
+            result.settings = tokio::time::timeout(
+                Duration::from_secs(8),
+                passport_settings::read_settings(&docker, &id, agent, &profile),
+            )
+            .await
+            .unwrap_or_else(|_| passport_settings::timed_out(agent, &profile));
+            result.settings_checked = true;
+        }
+        if !profile.verified && user.is_some_and(|u| u != "agent") {
+            result.profile = Some(profile);
+            result.session_status = "discovery_unavailable";
+            return Ok(Json(result).into_response());
+        }
+        let config_home = profile.config_home.clone().unwrap_or_else(|| match agent {
+            Agent::Codex => "/home/agent/.codex".into(),
+            _ => "/home/agent/.claude".into(),
+        });
+        result.profile = Some(profile);
+        let files = match discover_files(&docker, &id, agent, started_ms, &config_home).await {
             Ok(files) => files,
             Err(_) => {
                 result.session_status = "discovery_unavailable";
@@ -506,9 +816,75 @@ pub(crate) async fn auto(
                 session_id,
                 modified_ms: file.modified_ms,
                 during_run: file.during_run,
+                title: None,
+                workspace: None,
+                metadata_checked: false,
             });
         }
         result.session_count = session_ids.len() + unidentified;
+        if query.catalog == Some(true) {
+            use futures_util::{StreamExt, stream};
+            let paths: Vec<_> = files
+                .iter()
+                .take(96)
+                .map(|file| SessionFile {
+                    path: file.path.clone(),
+                    modified_ms: file.modified_ms,
+                    size: file.size,
+                    during_run: file.during_run,
+                })
+                .collect();
+            let docker_ref = &docker;
+            let engine_ref = query.engine.as_deref().unwrap_or("");
+            let id_ref = &id;
+            let start_owned = result.started_at.clone();
+            let start_ref = start_owned.as_deref();
+            let work = stream::iter(paths.into_iter().map(|file| async move {
+                let data = tokio::time::timeout(
+                    Duration::from_secs(2),
+                    cached_header(docker_ref, engine_ref, id_ref, start_ref, &file, agent),
+                )
+                .await
+                .ok()
+                .flatten();
+                (file_key(&file), data)
+            }))
+            .buffer_unordered(8);
+            futures_util::pin_mut!(work);
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+            let mut headers = vec![];
+            while let Ok(Some(row)) = tokio::time::timeout_at(deadline, work.next()).await {
+                headers.push(row);
+            }
+            for (key, data) in headers {
+                if let Some(entry) = result.session_files.iter_mut().find(|e| e.key == key) {
+                    if let Some((title, workspace)) = data {
+                        entry.title = title;
+                        entry.workspace = workspace;
+                        entry.metadata_checked = true;
+                    }
+                }
+            }
+            result.session_status = if files.is_empty() {
+                "no_session"
+            } else {
+                "catalog"
+            };
+            let after = docker
+                .inspect_container(
+                    &id,
+                    None::<bollard::query_parameters::InspectContainerOptions>,
+                )
+                .await
+                .map_err(failure)?;
+            if after.id.as_deref() != Some(&id)
+                || after.state.as_ref().and_then(|s| s.started_at.as_ref())
+                    != result.started_at.as_ref()
+            {
+                return Err(Failure::Unavailable);
+            }
+            return Ok(Json(result).into_response());
+        }
         let Some(file) = (match query.selection.as_deref() {
             Some(key) => files.iter().find(|file| file_key(file) == key),
             None => files.first(),
@@ -644,7 +1020,12 @@ mod tests {
     #[test]
     fn selects_newest_valid_file_and_marks_run() {
         let input = b"10.0\t8\t/home/agent/.codex/sessions/rollout-a.jsonl\n20.0\t10\t/home/agent/.codex/sessions/rollout-b.jsonl\n30\t2\t/etc/passwd\n";
-        let files = parse_files(input, Agent::Codex, Some(15000));
+        let files = parse_files(
+            input,
+            Agent::Codex,
+            Some(15000),
+            "/home/agent/.codex/sessions",
+        );
         assert_eq!(files.len(), 2);
         assert!(files[0].path.ends_with("rollout-b.jsonl") && files[0].during_run);
         assert!(!files[1].during_run);

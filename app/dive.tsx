@@ -6,7 +6,7 @@ import { AquariumView } from './aquarium'
 import type { EventRef as AquariumRef } from './aquarium-selection'
 import { parseSession } from './session'
 import { fetchPassport } from './passport-data'
-import type { PassportMetadata } from './passport-data'
+import type { Candidate, PassportMetadata } from './passport-data'
 import type { Session } from './session'
 import { NetworkView } from './network-view'
 import { SessionGroups, SessionSelect } from './session-groups'
@@ -424,24 +424,43 @@ export function Dive({ id, image, view, onViewChange, settingsRequest, removed, 
   const [passportLoading, setPassportLoading] = useState(true)
   const [passportError, setPassportError] = useState('')
   const [passportCheckedAt, setPassportCheckedAt] = useState<number>()
+  const [settingsCheckedAt, setSettingsCheckedAt] = useState<number>()
   const [watching, setWatching] = useState(true)
   const [aquariumSelection, setAquariumSelection] = useState<AquariumRef | null>(null)
   const [aquariumVisited, setAquariumVisited] = useState(false)
   useEffect(() => { if (view === 'Aquarium') setAquariumVisited(true) }, [view])
+  const [profileChoice, setProfileChoice] = useState<string | null>(null)
+  const [passportRefresh, refreshPassport] = useState(0)
   const passportTag = useRef<{ request: string; tag: string } | null>(null)
+  const passportReturn = useRef<{ key: string; scroll: number } | null>(null)
+  const previousView = useRef(view)
+  const pinnedFiles = useRef(new Set<string>())
+  const pinnedRun = useRef<string | null>(null)
   const aquariumOpen = view === 'Aquarium'
+  const catalog = view === 'Overview' || !selection
+  useLayoutEffect(() => {
+    const old = previousView.current
+    previousView.current = view
+    if (old === view) return
+    if (view === 'Overview' && passportReturn.current) {
+      const { key, scroll } = passportReturn.current
+      const button = document.getElementById('passport-dive-' + key)
+      button?.focus({ preventScroll: true })
+      window.scrollTo({ top: scroll, behavior: 'instant' })
+    } else if (old === 'Overview') window.scrollTo({ top: 0, behavior: 'instant' })
+  }, [view])
   useEffect(() => {
     if (removed || gone) return
-    const request = id + '|' + (selection ?? 'latest')
-    const paused = !watching
+    const request = id + '|' + profileChoice + '|' + (selection ?? '') + '|' + catalog
+    const paused = !watching && !catalog
     if (paused && passportTag.current?.request === request) return
-    if (passportTag.current?.request !== request) setPassportLoading(true)
+    if (passportTag.current?.request !== request || catalog) setPassportLoading(true)
     const controller = new AbortController()
     let timer: ReturnType<typeof setTimeout>
     async function load() {
       try {
-        const tag = passportTag.current?.request === request ? passportTag.current.tag : null
-        const response = await fetchPassport(id, controller.signal, tag, selection)
+        const tag = !catalog && passportTag.current?.request === request ? passportTag.current.tag : null
+        const response = await fetchPassport(id, controller.signal, tag, selection, undefined, undefined, profileChoice, catalog)
         if (controller.signal.aborted) return
         if (!response.data) {
           setPassportCheckedAt(Date.now())
@@ -450,6 +469,9 @@ export function Dive({ id, image, view, onViewChange, settingsRequest, removed, 
         }
         const { session_text, ...rawMetadata } = response.data
         const metadata: PassportMetadata = rawMetadata
+        const checked = Date.now()
+        if (metadata.settings_checked) setSettingsCheckedAt(checked)
+        if (metadata.settings_checked) metadata.settings = metadata.settings?.map(section => ({ ...section, checked_at: checked }))
         let parsed: Session | undefined
         if (session_text) {
           try {
@@ -463,20 +485,32 @@ export function Dive({ id, image, view, onViewChange, settingsRequest, removed, 
           } catch { metadata.parseError = true }
         }
         setPassport(previous => {
-          if (previous && ['discovery_unavailable', 'not_running'].includes(metadata.session_status)) {
+          if (!previous) return metadata
+          if (['discovery_unavailable', 'not_running'].includes(metadata.session_status)) {
             return { ...metadata, session_files: previous.session_files, session_count: previous.session_count,
               session_key: previous.session_key, session_modified_ms: previous.session_modified_ms,
-              session_during_run: previous.session_during_run }
+              session_during_run: previous.session_during_run,
+              settings: metadata.settings_checked ? metadata.settings : previous.settings }
           }
-          return metadata
+          const priorFiles = new Map(previous.session_files.map(file => [file.key, file]))
+          const priorSettings = new Map((previous.settings ?? []).map(section => [section.key, section]))
+          const settings = metadata.settings_checked ? metadata.settings?.map(section => {
+            const prior = priorSettings.get(section.key)
+            return section.status === 'unavailable' && prior && ['ready', 'unset', 'partial', 'stale'].includes(prior.status)
+              && prior.source === section.source ? { ...prior, status: 'stale', note: section.note } : section
+          }) : previous.settings
+          return { ...metadata,
+            settings,
+            session_files: metadata.session_files.map(file => {
+              const prior = priorFiles.get(file.key)
+              return !file.metadata_checked && prior?.metadata_checked && prior.modified_ms === file.modified_ms
+                ? { ...file, title: prior.title, workspace: prior.workspace, metadata_checked: true } : file
+            }) }
         })
-        const unavailable = metadata.parseError || ['discovery_unavailable', 'read_unavailable', 'not_running'].includes(metadata.session_status)
+        const unavailable = metadata.parseError || ['discovery_unavailable', 'read_unavailable', 'not_running', 'selection_missing'].includes(metadata.session_status) || Boolean(selection && !metadata.session_files.some(file => file.key === selection))
         passportTag.current = parsed && response.etag ? { request, tag: response.etag } : null
-        if (parsed && metadata.session_key) {
-          setLoadedSession({ key: metadata.session_key, session: parsed })
-          if (!selection) setSelection(metadata.session_key)
-        }
-        else if (!unavailable) setLoadedSession(undefined)
+        if (parsed && metadata.session_key) setLoadedSession({ key: metadata.session_key, session: parsed })
+        else if (!unavailable && !catalog) setLoadedSession(undefined)
         setPassportCheckedAt(Date.now())
         setPassportError(unavailable ? 'The session source is unavailable. Previously shown data may be stale.' : '')
       } catch {
@@ -490,16 +524,32 @@ export function Dive({ id, image, view, onViewChange, settingsRequest, removed, 
     }
     void load()
     return () => { controller.abort(); clearTimeout(timer) }
-  }, [id, removed, gone, refresh, aquariumOpen, watching, selection])
+  }, [id, removed, gone, refresh, aquariumOpen, watching, selection, catalog, profileChoice, passportRefresh])
   const sessionFiles = passport?.session_files ?? []
-  const activeKey = selection ?? sessionFiles[0]?.key ?? null
+  const activeKey = selection
   const session = loadedSession?.key === activeKey ? loadedSession.session : undefined
   const activeFile = sessionFiles.find(file => file.key === activeKey)
   function selectSession(key: string | null) {
     if (key !== selection) setAquariumSelection(null)
+    pinnedFiles.current = new Set(sessionFiles.map(file => file.session_id ?? file.key))
+    pinnedRun.current = passport?.started_at ?? null
     setSelection(key); setWatching(true)
+    const file = sessionFiles.find(item => item.key === key)
+  }
+  function openDive(key: string) {
+    const file = sessionFiles.find(item => item.key === key)
+    if (!file) return
+    passportReturn.current = { key, scroll: window.scrollY }
+    selectSession(key); onViewChange('Aquarium')
+  }
+  function selectProfile(user: string | null) {
+    setProfileChoice(user); setSelection(null); setLoadedSession(undefined); setPassport(undefined)
+    passportTag.current = null; setPassportError(''); setSettingsCheckedAt(undefined); refreshPassport(n => n + 1)
   }
   const sessionControls = { files: sessionFiles, selection, activeKey, onSelect: selectSession }
+  const passportCandidate: Candidate | undefined = passport?.agent ? { agent: passport.agent,
+    user: profileChoice ?? passport.profile?.user ?? null, evidence: passport.identity_source ?? 'Entrypoint' } : undefined
+  const newSessions = selection && sessionFiles.some(file => !pinnedFiles.current.has(file.session_id ?? file.key))
   const appliedManual = useRef(0)
   const appliedRefresh = useRef<number | undefined>(undefined)
   const loaded = useRef(false)
@@ -556,13 +606,17 @@ export function Dive({ id, image, view, onViewChange, settingsRequest, removed, 
   const uptime = Number.isFinite(elapsed) && elapsed >= 0 ? Math.floor(elapsed) : null
 
   return <div className="dive">
-    <nav className="dive-controls dive-views" aria-label="Agent Profile">
+    {view !== 'Overview' && <nav className="dive-controls dive-views" aria-label="Agent views">
       {diveViews.map(tab =>
-        <button key={tab} aria-pressed={view === tab} onClick={() => onViewChange(tab)}>{tab}</button>)}
-    </nav>
+        <button key={tab} aria-pressed={view === tab} onClick={() => onViewChange(tab)}>{tab === 'Overview' ? 'Agent Passport' : tab}</button>)}
+    </nav>}
     {(['Aquarium', 'Permissions'].includes(view) ||
       (view === 'Explore' && ['Activity', 'Tool calls', 'Commands', 'Files'].includes(explore))) &&
       <SessionSelect {...sessionControls} />}
+    {view !== 'Overview' && newSessions && <p className="passport-warning" role="status">New sessions were found. Your selected session remains pinned.
+      <button onClick={() => onViewChange('Overview')}>Browse sessions</button></p>}
+    {view !== 'Overview' && selection && pinnedRun.current && passport?.started_at && pinnedRun.current !== passport.started_at &&
+      <p className="passport-warning" role="status">The container restarted. The selected session may predate this run.</p>}
     {(view === 'Aquarium' || aquariumVisited) && <div hidden={view !== 'Aquarium'}>
       <AquariumView key={activeKey ?? 'none'} visible={view === 'Aquarium'} session={session} duringRun={activeFile?.during_run}
         sourceError={passportError} sourceRemoved={removed || gone} watching={watching}
@@ -570,12 +624,12 @@ export function Dive({ id, image, view, onViewChange, settingsRequest, removed, 
         onSelect={setAquariumSelection} onAll={() => onViewChange('Sessions')}
         onSources={() => onViewChange('Permissions')}/>
     </div>}
-    {view === 'Overview' && <AgentPassport overview={overview ?? passport?.container}
-      session={session} passport={passport} loading={passportLoading} error={passportError}
-      sessionControls={sessionControls}
-      containerState={overview?.state} containerStarted={overview?.started_at ?? passport?.started_at} image={image}
-      containerStale={removed || gone || visibility.metadata?.status === 'Disconnected'} removed={removed || gone}
-      metadataAt={visibility.metadata?.last} sessionCheckedAt={passportCheckedAt} />}
+    <div hidden={view !== 'Overview'}>
+      <AgentPassport overview={overview ?? passport?.container} candidate={passportCandidate}
+        passport={passport} loading={passportLoading} error={passportError}
+        removed={removed || gone} checkedAt={settingsCheckedAt} sessionControls={sessionControls}
+        profileChoice={profileChoice} onProfile={selectProfile} onDive={openDive} onRefresh={() => refreshPassport(n => n + 1)} />
+    </div>
     {view === 'Sessions' && <section className="passport-panel">
       <h2>Session records</h2>
       {(sessionFiles.length > 0 || selection) ? <SessionGroups {...sessionControls}>

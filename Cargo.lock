@@ -946,6 +946,7 @@ dependencies = [
  "getrandom",
  "regex",
  "serde",
+ "serde_json",
  "tokio",
 ]
 

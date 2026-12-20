@@ -64,7 +64,7 @@ export function SessionSelect({ files, selection, onSelect }: SessionGroupProps)
   return <div className="session-select">
     <label htmlFor={id}>Agent session</label>
     <select id={id} value={selection ?? ''} onChange={event => onSelect(event.target.value || null)}>
-      <option value="">Follow latest</option>
+      <option value="">Choose a session</option>
       {selection && !files.some(file => file.key === selection) && <option value={selection}>Unavailable selection</option>}
       {files.map(file => <option key={file.key} value={file.key}>{name(file)} · {modified(file)}</option>)}
     </select>

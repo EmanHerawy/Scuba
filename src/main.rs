@@ -1,5 +1,6 @@
 mod observe;
 mod passport;
+mod passport_settings;
 use axum::{
     Json, Router,
     extract::{Path, Request, State},
