@@ -21,3 +21,8 @@ html:has(dialog.monitor-settings-dialog[open]) { overflow: hidden; }
   dialog.monitor-settings-dialog { width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh; margin: 0; border: 0; border-radius: 0; }
   .monitor-settings-content { padding: 16px; }
 }
+
+.monitor-settings-content header {
+  min-height: 0; padding: 0 0 10px; border-bottom: 1px solid #385568;
+  font-size: inherit; font-weight: inherit;
+}

@@ -79,3 +79,9 @@
 .sa-summary .sa-summary-row { flex-wrap: wrap; }
 .sa-bar { flex: 0 0 100%; height: 4px; border-radius: 4px; background: #25434e; overflow: hidden; }
 .sa-bar i { display: block; height: 100%; background: #54e3c1; }
+
+/* The activity heading is a section heading, not the application header. */
+.sa-page .sa-heading {
+  min-height: 0; padding: 0; border: 0; font-size: inherit; font-weight: inherit;
+}
+.sa-page .sa-controls label, .sa-page .sa-controls label:first-child { flex: 0 0 auto; }

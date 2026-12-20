@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef } from 'react'
-import { displayText } from './tool-record'
+import { displayText, sensitiveInput } from './tool-record'
 import { decisionOf, formatDuration, responseSamples, summarizeActivity } from './session-activity-data'
 import type { ActivityEvent, Decision, Metric } from './session-activity-data'
 import './activity-summary.css'
@@ -20,7 +20,9 @@ export function ActivitySummary({ snapshot, close, drill, inspect }: {
     return () => { if (dialog?.open) dialog.close() }
   }, [])
   const prompt = snapshot.events.find(e => e.kind === 'User request')?.input
-  const title = prompt ? displayText(prompt, 120).replace(/\s+/g, ' ').trim() : 'Session activity'
+  const cleanTitle = prompt && !sensitiveInput(prompt) ? displayText(prompt, 80).replace(/\s+/g, ' ').trim() : ''
+  const title = cleanTitle && !cleanTitle.includes('[Redacted line]') && !cleanTitle.includes('[redacted]')
+    ? cleanTitle : 'Session activity'
   const user = summary.operations.filter(e => decisionOf(e).startsWith('User · ')).length
   const denied = summary.decisions.get('Denied')?.length ?? 0
   const pending = summary.decisions.get('Pending')?.length ?? 0
@@ -38,12 +40,12 @@ export function ActivitySummary({ snapshot, close, drill, inspect }: {
   const coverage = summary.paired.length || totalMeasured || otherTimed
   const timeRow = (key: 'check' | 'execution' | 'total', label: string, ms: number, paired = false) =>
     <button className={'as-time-label ' + key} onClick={() => drill({ metric: key, ...(paired ? { paired: true } : {}) })}>
-      <i aria-hidden="true"/><span>{label}</span><strong>{formatDuration(ms)}</strong>
+      <i aria-hidden="true"/><span>{label}</span><strong>{formatDuration(ms)}</strong><b aria-hidden="true">›</b>
     </button>
   return <dialog ref={ref} className="sa-approval-dialog" aria-labelledby="as-title"
     onCancel={e => { e.preventDefault(); close() }} onClick={e => { if (e.target === e.currentTarget) close() }}>
     <header className="as-header">
-      <div><h2 id="as-title">Approval &amp; Timing</h2><p title={title}>{title}</p></div>
+      <div><h2 id="as-title">Approval &amp; Timing</h2><p dir="auto">{title}</p></div>
       <button className="as-close" aria-label="Close approval and timing" onClick={close} autoFocus>✕</button>
     </header>
     <div className="as-body">
@@ -84,7 +86,7 @@ export function ActivitySummary({ snapshot, close, drill, inspect }: {
           </button>)}</div> : <p className="as-muted">Approval history unavailable. Recorded settings do not establish past decisions.</p>}
       </section>
       <section className="as-section as-footer">
-        <div className="as-stats">
+        {(prompts.length > 0 || longestExecution) ? <div className="as-stats">
           <div><span>Avg. response</span>{prompts.length
             ? <button onClick={() => drill({ metric: 'response' })}>{formatDuration(sum(prompts.map(p => p.ms)) / prompts.length)}</button>
             : <strong>Unavailable</strong>}</div>
@@ -94,7 +96,7 @@ export function ActivitySummary({ snapshot, close, drill, inspect }: {
           <div><span>Longest execution</span>{longestExecution
             ? <button onClick={() => inspect(longestExecution.event)}>{formatDuration(longestExecution.times.execution!)} <b aria-hidden="true">↗</b></button>
             : <strong>Unavailable</strong>}</div>
-        </div>
+        </div> : <p className="as-muted">User response and execution timing unavailable.</p>}
         <p className="as-muted">{coverage ? 'Timing coverage · ' + coverage + ' of ' + summary.operations.length + ' operations'
           + (summary.paired.length ? ' with check and execution' : totalMeasured ? ' with request to result' : ' with timing data') : 'Timing coverage unavailable'}
           {snapshot.limited && ' · Retained records only'}

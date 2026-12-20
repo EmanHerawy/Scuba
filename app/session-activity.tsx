@@ -183,7 +183,7 @@ export function SessionActivity({ session, checkedAt, watching, onRefresh, onAqu
         <span>{watching == null ? '' : watching ? 'Watching' : 'Paused'}{checkedAt != null && ' · ' + clock(checkedAt)}</span>
         {onRefresh && <button onClick={onRefresh}>Refresh</button>}</div></header>
     <div className="sa-chips" aria-label="Record types">
-      {activityTypes.map(t => <button key={t.type} aria-pressed={filters.type === t.type} onClick={() => update({ type: filters.type === t.type ? 'all' : t.type })}>
+      {activityTypes.filter(t => !!summary.types[t.type] || filters.type === t.type).map(t => <button key={t.type} aria-pressed={filters.type === t.type} onClick={() => update({ type: filters.type === t.type ? 'all' : t.type })}>
         {t.label} <b>{summary.types[t.type] ?? 0}</b></button>)}
     </div>
     <div className="sa-chips sa-attention">
