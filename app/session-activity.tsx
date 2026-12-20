@@ -6,8 +6,9 @@ import { activityPreview, activitySource, activityStatus, activityTitle, activit
 import type { ActivityType } from './activity-presentation'
 import { outcome, searchable, toolEvent, toolNames } from './activity-filters'
 import type { Outcome } from './activity-filters'
-import { decisionOf, evidenceOf, formatDuration, idOf, isOperation, recordsOf, responseSamples, summarizeActivity, timings, turnsOf } from './session-activity-data'
+import { decisionOf, evidenceOf, formatDuration, idOf, isOperation, recordsOf, summarizeActivity, timings, turnsOf } from './session-activity-data'
 import type { ActivityEvent, Decision, Metric } from './session-activity-data'
+import { ActivitySummary } from './activity-summary'
 import './session-activity.css'
 
 type Filters = { query: string; type: ActivityType | 'all'; category: string[]; result: Outcome | 'all'; sensitive: boolean; decision: Decision | 'all'; metric?: Metric; paired?: boolean; grantId?: string; actor?: string; method?: string; scope?: string; lifetime?: string; check?: string; execution?: string; tool: string; time: string; file: string }
@@ -103,49 +104,6 @@ function Operation({ event: e, locate, related, initialTab, original, reused }: 
     </div>
   </div>
 }
-function Summary({ snapshot, close, drill, inspect }: {
-  snapshot: { events: ActivityEvent[]; checkedAt?: number; limited: boolean }; close: () => void
-  drill: (filter: Partial<Filters>) => void; inspect: (e: ActivityEvent) => void
-}) {
-  const ref = useRef<HTMLDialogElement>(null)
-  const summary = useMemo(() => summarizeActivity(snapshot.events), [snapshot])
-  useEffect(() => {
-    const dialog = ref.current
-    if (dialog && !dialog.open) dialog.showModal()
-    return () => { if (dialog?.open) dialog.close() }
-  }, [])
-  const decisions = [...summary.decisions.entries()].filter(([key]) => key !== 'Unknown' || summary.hasApproval)
-  return <dialog ref={ref} className="sa-summary" aria-labelledby="sa-summary-title" onCancel={e => { e.preventDefault(); close() }}>
-    <header><h2 id="sa-summary-title">Approval &amp; Timing Summary</h2><button onClick={close} autoFocus>Close</button></header>
-    <p>{snapshot.limited ? 'Retained records only' : 'Session records'} · {summary.operations.length} operations
-      {snapshot.checkedAt != null && ' · Checked ' + clock(snapshot.checkedAt)}</p>
-    <div className="sa-summary-section"><h3>Approval breakdown</h3>
-      {summary.hasApproval ? decisions.map(([decision, events]) => <button className="sa-summary-row" key={decision} onClick={() => drill({ decision })}>
-        <span>{decision}</span><strong>{events.length} ›</strong></button>) : <p>Approval history unavailable. Recorded settings do not establish past decisions.</p>}
-    </div>
-    <div className="sa-summary-section"><h3>Timing</h3>
-      {summary.paired.length > 0 && <p>{summary.paired.length} of {summary.operations.length} operations have both check and execution intervals. Comparison uses these operations.</p>}
-      {metrics.map(({ key, label }) => {
-        const paired = (key === 'check' || key === 'execution') && summary.paired.length > 0
-        const measured = (paired ? summary.paired : summary.measured).filter(x => x.times[key] != null)
-        if (!measured.length) return null
-        const sum = measured.reduce((n, x) => n + x.times[key]!, 0)
-        const longest = [...measured].sort((a, b) => b.times[key]! - a.times[key]!)[0]
-        const prompts = key === 'response' ? measured.flatMap(x => responseSamples(x.event)) : []
-        const max = paired ? Math.max(...(['check', 'execution'] as const).map(k =>
-          summary.paired.reduce((n, x) => n + x.times[k]!, 0)), 1) : Math.max(sum, 1)
-        return <div key={key}><button className="sa-summary-row" onClick={() => drill({ metric: key, ...(paired ? { paired: true } : {}) })}>
-          <span>{label} <small>· {measured.length} operations</small></span><strong>{formatDuration(sum)} ›</strong>
-          <span className="sa-bar" aria-hidden="true"><i style={{ width: (100 * sum / max) + '%' }}/></span></button>
-          {key === 'response' && !!prompts.length && <p>Average user response · {formatDuration(prompts.reduce((a, b) => a + b, 0) / prompts.length)} across {prompts.length} measured prompts</p>}
-          <button className="sa-longest" onClick={() => inspect(longest.event)}>Longest · {action(longest.event)} · {formatDuration(longest.times[key]!)}</button></div>
-      })}
-      {!Object.values(summary.counts).some(Boolean) && <p>Separate timings and request-to-result intervals are unavailable.</p>}
-      <p>Times are summed across operations. Concurrent work can overlap. User response may be part of a permission check.</p>
-    </div>
-  </dialog>
-}
-
 export function SessionActivity({ session, checkedAt, watching, onRefresh, onAquarium, onFiles, canLocate, reveal }: {
   session: Session; checkedAt?: number; watching?: boolean; onRefresh?: () => void
   onAquarium?: (e: ActivityEvent) => void; onFiles?: (e: ActivityEvent) => void; canLocate?: (e: ActivityEvent) => boolean; reveal?: ActivityEvent | null
@@ -318,6 +276,6 @@ export function SessionActivity({ session, checkedAt, watching, onRefresh, onAqu
       {!groups.length && <div className="sa-note">No records match these filters. <button onClick={reset}>Clear filters</button></div>}
     </div>
     {matching.length > limit && <button className="sa-more" onClick={() => setLimit(limit + 40)}>Show older activity</button>}
-    {snapshot && <Summary snapshot={snapshot} close={closeSummary} drill={drill} inspect={inspectExact}/>}
+    {snapshot && <ActivitySummary snapshot={snapshot} close={closeSummary} drill={drill} inspect={inspectExact}/>}
   </section>
 }
