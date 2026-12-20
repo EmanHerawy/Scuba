@@ -27,14 +27,16 @@ import { activityPreview, activitySource, activityStatus, activityTitle, activit
 import type { ActivityType } from './activity-presentation'
 import { outcome, searchable, toolEvent } from './activity-filters'
 import type { Outcome } from './activity-filters'
-import { capabilities, eventRef, folderGroups, sameEvent, sessionRecords, usage } from './session-overview-data'
+import { capabilities, eventRef, folderGroups, sameEvent, scriptCommandResults, sessionRecords, usage } from './session-overview-data'
 import type { EventRef, FolderGroup, UsedTool } from './session-overview-data'
 import agentPortrait from './art/agent-portrait.png?no-inline'
 import './session-page.css'
 import './detail-modal.css'
+import { sessionTabs } from './session-navigation'
+import type { SessionTab } from './session-navigation'
+export { sessionTabs } from './session-navigation'
+export type { SessionTab } from './session-navigation'
 
-export const sessionTabs = ['Overview', 'Aquarium', 'Activity', 'Access', 'Files'] as const
-export type SessionTab = typeof sessionTabs[number]
 type Filters = { query: string; type: ActivityType | 'all'; result: Outcome | 'all' }
 const emptyFilters: Filters = { query: '', type: 'all', result: 'all' }
 type Panel = { kind: 'event'; ref: EventRef } | { kind: 'folder'; key: string }
@@ -115,6 +117,7 @@ function SessionContent({ session, tab, onTab, checkedAt, error, removed, during
   const used = useMemo(() => capabilities(records), [records])
   const folders = useMemo(() => folderGroups(records), [records])
   const totals = useMemo(() => usage(records), [records])
+  const scriptCommands = useMemo(() => scriptCommandResults(records), [records])
   const tokens = useMemo(() => session.insights?.usage.length ? sumUsage(session.insights.usage) : undefined, [session])
   const graph = useMemo(() => aquariumGraph(session), [session])
   const [memoryOpen, setMemoryOpen] = useState<{ session: Session; source?: MemorySource; location?: MemoryLocation } | null>(null)
@@ -135,8 +138,7 @@ function SessionContent({ session, tab, onTab, checkedAt, error, removed, during
   const [aquariumVisited, setAquariumVisited] = useState(tab === 'Aquarium')
   const [fromAquarium, setFromAquarium] = useState(false)
   const [stack, setStack] = useState<Panel[]>([])
-  const [fileQuery, setFileQuery] = useState('')
-  const [selectedFolder, setSelectedFolder] = useState<string | null>(null)
+  const [focusFiles, setFocusFiles] = useState(0)
   const [copied, setCopied] = useState('')
   const modalTitle = useId()
   const dialog = useRef<HTMLDialogElement>(null)
@@ -146,7 +148,6 @@ function SessionContent({ session, tab, onTab, checkedAt, error, removed, during
   const matches = records.filter(event => (filters.type === 'all' || activityType(event) === filters.type)
     && (filters.result === 'all' || (toolEvent(event) && outcome(event) === filters.result))
     && (!filters.query.trim() || searchable(event).includes(filters.query.trim().toLowerCase())))
-  const files = folders.filter(folder => folder.label.toLowerCase().includes(fileQuery.trim().toLowerCase()))
   const activeFilters = filters.type !== 'all' || filters.result !== 'all' || !!filters.query
 
   useEffect(() => { if (tab === 'Aquarium') setAquariumVisited(true) }, [tab])
@@ -240,13 +241,13 @@ function SessionContent({ session, tab, onTab, checkedAt, error, removed, during
     origin.current = null
   }
   function openPanel(next: Panel) {
-    if (next.kind === 'folder') setSelectedFolder(next.key)
     setStack(old => [...old, next])
   }
   function inspect(event: AgentEvent) {
     const ref = eventRef(event); setSelected(ref); setAquariumSelection(recordRef(event)); openPanel({ kind: 'event', ref })
   }
   function changeTab(next: SessionTab) { closePanel(); onTab(next) }
+  function openFiles() { setFocusFiles(n => n + 1); changeTab('Access') }
   function openAquarium(ref?: EventRef | null) {
     setActivityReveal(null)
     if (ref) {
@@ -363,12 +364,12 @@ function SessionContent({ session, tab, onTab, checkedAt, error, removed, during
         <button className="session-data-button" onClick={() => openPanel({ kind: 'sources' })}>Data sources</button>
       </section>
       <div className="session-main-column">{showActivity(true)}
-        <section className="session-card"><div className="session-section-heading"><div><span className="passport-eyebrow">File requests</span>
+        <section className="session-card"><div className="session-section-heading"><div><span className="passport-eyebrow">File activity</span>
           <h2>Workspace &amp; folders</h2></div></div>
           <p className="session-note">Reported successful operations and other requests are shown separately.</p>
           {folders.length ? folders.slice(0, 4).map(folder => <FolderRow key={folder.key} folder={folder}
             onClick={() => openPanel({ kind: 'folder', key: folder.key })}/>) : <p className="session-empty">No file requests in retained records.</p>}
-          <div className="session-section-actions"><button onClick={() => changeTab('Files')}>View all files</button></div>
+          <div className="session-section-actions"><button onClick={openFiles}>View all files</button></div>
         </section>
         <section className="session-card"><span className="passport-eyebrow">Retained records</span><h2>Session usage</h2>
           <div className="session-usage-grid">
@@ -378,7 +379,8 @@ function SessionContent({ session, tab, onTab, checkedAt, error, removed, during
           <button data-insights-entry="Token Usage" className="session-link-row" onClick={() => openInsights('Overview', 'Token Usage', 'Token Usage')}>
             <span>Token usage</span><strong>{tokens?.total != null ? tokens.total.toLocaleString() + ' total' : tokens ? 'Reported counters' : 'Not recorded'}</strong><span>›</span>
           </button>
-          <p className="session-note">Commands are included in tool calls. Token counts come from recorded usage.</p>
+          <p className="session-note">Commands count direct requests and execution records. Tool calls count requests. Token counts come from recorded usage.
+            {scriptCommands > 0 && ' Scripts also reported ' + scriptCommands + ' command results, which may overlap with execution records.'}</p>
         </section>
       </div>
     </div>}
@@ -392,26 +394,18 @@ function SessionContent({ session, tab, onTab, checkedAt, error, removed, during
         reveal={activityReveal ? records.find(e => sameEvent(e, activityReveal)) || null : fromAquarium ? selectedEvent || null : null}
         canLocate={e => !!resolveNode(graph, recordRef(e))}
         onAquarium={e => { setFromAquarium(false); openAquarium(eventRef(e)) }}
-        onFiles={e => { const folder = folders.find(f => f.entries.some(x => sameEvent(x.event, eventRef(e))))
-          if (folder) openPanel({ kind: 'folder', key: folder.key }) }}/>
+        onFiles={openFiles}/>
     </div>
-    {tab === 'Access' && <section className="session-card"><span className="passport-eyebrow">Session records</span>
-      <h2>Access</h2><p className="session-note">See which files and websites this session requested. Results are shown when the session recorded them.</p>
-      <SessionAccess records={records} active focusFiles={0} checkedAt={checkedAt} stale={!!error || removed} limited={session.limited}
+    <section hidden={tab !== 'Access'} className="session-card"><span className="passport-eyebrow">Session records</span>
+      <h2>Access</h2><p className="session-note">Explore file interactions and web requests. Results are shown when the session recorded them.</p>
+      <SessionAccess records={records} active={tab === 'Access'} focusFiles={focusFiles} checkedAt={checkedAt} stale={!!error || removed} limited={session.limited}
         onActivity={ref => { setActivityReveal(ref); setFromAquarium(false); changeTab('Activity') }}
         onWebActivity={() => {
           const event = records.find(e => activityType(e) === 'web')
           setActivityReveal(event ? eventRef(event) : null); setFromAquarium(false); changeTab('Activity')
         }}
         onSources={() => openPanel({ kind: 'sources' })}/>
-    </section>}
-    {tab === 'Files' && <section className="session-card"><span className="passport-eyebrow">Session records</span><h2>Files</h2>
-      <p className="session-note">Folders use the recorded working directory at the time of each request. Locations hidden by path rules remain unresolved.</p>
-      <label className="session-file-search">Search folders<input type="search" value={fileQuery} onChange={e => setFileQuery(e.target.value)} placeholder="Folder name"/></label>
-      {files.map(folder => <FolderRow key={folder.key} folder={folder} selected={selectedFolder === folder.key}
-        onClick={() => openPanel({ kind: 'folder', key: folder.key })}/>)}
-      {!files.length && <p className="session-empty">No matching folder records.</p>}
-    </section>}
+    </section>
     {(tab === 'Aquarium' || aquariumVisited) && <div hidden={tab !== 'Aquarium'}>
       <AquariumView session={session} duringRun={duringRun} sourceError={error}
         sourceRemoved={removed} watching={watching} onWatchingChange={onWatchingChange} checkedAt={checkedAt}
@@ -456,10 +450,11 @@ function SessionContent({ session, tab, onTab, checkedAt, error, removed, during
                   <small>{reported ? 'Success reported' : event.commandStatus === 'declined'
                     || (event.kind === 'Command' && event.execution && event.exit != null && !event.reportedByCode)
                     ? entryStatus(event) : 'Request · outcome unverified'} · {clock(event.at)}</small></span><span>›</span></button>)}
-              <div className="session-section-actions"><button onClick={() => changeTab('Files')}>View all files</button></div></>
+              <div className="session-section-actions"><button onClick={openFiles}>View all files</button></div></>
               : <p className="session-empty">Folder records are no longer available.</p>
           })()}
-          {panel.kind === 'usage' && <><p className="session-note">Counts in retained records. Commands are a subset of tool calls.</p>
+          {panel.kind === 'usage' && <><p className="session-note">Counts in retained records. Commands count direct requests and execution records.
+            {scriptCommands > 0 && ' Scripts also reported ' + scriptCommands + ' command results, which may overlap with execution records.'}</p>
             <Facts rows={[[ 'User requests', totals.user ], [ 'Tool calls', totals.tools ], [ 'Commands', totals.commands ]]}/>
             <h3>Token usage</h3><TokenFacts session={session}/>
             {records.filter(event => event.kind === 'User request' || toolEvent(event)).map(event =>

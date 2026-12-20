@@ -18,7 +18,7 @@ export type Metric = 'check' | 'response' | 'execution' | 'total'
 export type Intervals = Partial<Record<Metric, number>>
 export type Turn = { id: string; prompt?: ActivityEvent; events: ActivityEvent[] }
 export const idOf = (e: ActivityEvent) => extra(e).sourceId || e.key + ':' + e.at
-export const isOperation = (e: ActivityEvent) => toolEvent(e) && !extra(e).search?.standalone
+export const isOperation = (e: ActivityEvent) => toolEvent(e) && !extra(e).search?.standalone && !e.runtimeRecord
 export const evidenceOf = (e: ActivityEvent): Evidence | undefined => extra(e).approvalEvidence?.source ? extra(e).approvalEvidence : undefined
 
 export function decisionOf(e: ActivityEvent): Decision {

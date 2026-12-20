@@ -8,12 +8,13 @@ import { fileAccess } from './access.ts'
 import { codeFileHints, codeWebHints, fileTargets, recordedRoot, webCallTargets, webTargets } from './access-records.ts'
 import type { Destination, FileTarget } from './access-records.ts'
 import type { FileAccess } from './access.ts'
-import { codeSteps, directStep, displayText, sensitiveInput, toolOutput } from './tool-record.ts'
-import type { ToolStep } from './tool-record.ts'
+import { codeSteps, directStep, displayText, printsCommandExit, sensitiveInput, toolOutput } from './tool-record.ts'
+import type { ExitPrint, ToolStep } from './tool-record.ts'
 import { applyMcpRecord, readMcpRecord, updateMcpArguments, mcpRequestName } from './mcp-record.ts'
 import type { McpEvidence } from './mcp-record.ts'
 import { searchRecord, searchRequest, searchResult, codeSearchResult } from './tool-search-record.ts'
 import type { ToolSearchEvidence } from './tool-search-record.ts'
+import { applyRuntimeItem } from './runtime-records.ts'
 
 export type ApprovalEvidence = {
   decision: 'Approved' | 'Denied' | 'Pending' | 'Blocked'; actor?: string; method?: string
@@ -26,8 +27,9 @@ export type AgentEvent = {
   key: number; at: number; sourceId?: string; kind: 'User request' | 'Assistant response' | 'Tool call' | 'Command'
   title: string; input: string; result?: string; completedAt?: number; exit?: number; execution?: boolean
   commandStatus?: 'declined'; escalationRequested?: boolean
+  runtimeRecord?: 'command' | 'file-change'; fileChangeStatus?: 'completed' | 'failed' | 'declined' | 'unknown'
   fileTargets?: FileTarget[]; webTargets?: Destination[]
-  approvalEvidence?: ApprovalEvidence; parentKey?: number; access?: FileAccess[]; failed?: boolean; commandHint?: string; steps?: ToolStep[]; codeMode?: boolean; reportedByCode?: boolean; mcp?: McpEvidence; search?: ToolSearchEvidence
+  approvalEvidence?: ApprovalEvidence; parentKey?: number; access?: FileAccess[]; failed?: boolean; commandHint?: string; steps?: ToolStep[]; codeMode?: boolean; printsExit?: ExitPrint; reportedByCode?: boolean; mcp?: McpEvidence; search?: ToolSearchEvidence
 }
 export type Session = {
   instructionLoads?: LoadEvidence[]; insights?: SessionInsightsData; id: string; provider: 'Codex CLI' | 'Claude Code'; started?: number; mode?: string; model: string; cwd: string; version: string
@@ -86,7 +88,7 @@ function summarize(session: Session) {
     session.firstEventAt = Math.min(session.firstEventAt ?? event.at, event.at)
     session.lastEventAt = Math.max(session.lastEventAt ?? event.at, event.at)
   }
-  const requests = session.events.filter(event => (event.kind === 'Tool call' || event.kind === 'Command') && !event.search?.standalone)
+  const requests = session.events.filter(event => (event.kind === 'Tool call' || event.kind === 'Command') && !event.search?.standalone && !event.runtimeRecord)
   session.summary = {
     requests: requests.length,
     results: requests.filter(event => event.result !== undefined || event.execution).length,
@@ -117,6 +119,7 @@ export function parseSession(text: string): Session {
   const webCalls = new Map<string, AgentEvent>()
   const searchItems = new Set<string>()
   const messages = new Set<string>()
+  const runtimeItems = new Set<string>()
   let workspaceRoot: string | undefined
   let ordinal = 0
   for (const line of text.split('\n')) {
@@ -241,26 +244,7 @@ export function parseSession(text: string): Session {
     }
     const call = typeof payload.call_id === 'string' && payload.call_id.length <= 256 ? payload.call_id : ''
     const event = calls.get(call)
-    if (item.type === 'CommandExecution' && typeof item.id === 'string' && calls.get(item.id)?.kind === 'Command'
-      && item.status === 'declined') {
-      const command = calls.get(item.id)!
-      command.commandStatus = 'declined'
-      command.completedAt = at
-      // A declined command can be blocked by policy or by a reviewer. The
-      // session record does not identify the actor or the approval timing.
-      if (command.escalationRequested) command.approvalEvidence = {
-        decision: 'Blocked', method: 'Sandbox escalation requested', source: 'Codex command status: declined'
-      }
-    }
-    if (item.type === 'CommandExecution' && typeof item.id === 'string' && calls.get(item.id)?.kind === 'Command'
-      && (item.status === 'completed' || item.status === 'failed')
-      && typeof item.exit_code === 'number' && Number.isInteger(item.exit_code)) {
-      const command = calls.get(item.id)!
-      command.execution = true
-      command.exit = item.exit_code
-      command.completedAt = at
-      if (typeof item.aggregated_output === 'string') command.result = command.access?.some(item => item.sensitive) || command.steps?.some(step => step.sensitive) ? '[content hidden]' : displayText(item.aggregated_output)
-    }
+    applyRuntimeItem(item, { key: ordinal, at, cwd: session.cwd, root: workspaceRoot }, calls, runtimeItems, session.events)
     if (row.type === 'event_msg' && ['user_message', 'agent_message'].includes(String(payload.type))) {
       if (typeof payload.message === 'string') {
         const kind = payload.type === 'user_message' ? 'User request' : 'Assistant response'
@@ -276,7 +260,7 @@ export function parseSession(text: string): Session {
       const codeMode = name === 'exec' && typeof raw === 'string'
       const steps = codeMode ? codeSteps(raw as string) : [directStep(name, raw)]
       const access = codeMode ? steps.flatMap(step => step.access) : fileAccess(name, raw, session.cwd)
-      const targets = codeMode ? codeFileHints(access, ordinal)
+      const targets = codeMode ? codeFileHints(steps, { cwd: session.cwd, root: workspaceRoot }, ordinal)
         : fileTargets(name, raw, { cwd: session.cwd, root: workspaceRoot }, ordinal)
       const destinations = codeMode ? codeWebHints(steps) : webTargets(name, raw)
       const hidden = steps.some(step => step.sensitive) || (!steps.length && sensitiveInput(raw))
@@ -284,7 +268,7 @@ export function parseSession(text: string): Session {
       const request: AgentEvent = { key: ordinal, sourceId: 'codex-call:' + call, kind: command ? 'Command' : 'Tool call', title,
         input: hidden ? '[content hidden]' : codeMode ? '[Code-mode source hidden]' : displayText(typeof raw === 'string' ? raw : JSON.stringify(raw ?? {})),
         at, steps, ...(targets.length ? { fileTargets: targets } : {}),
-        ...(destinations.length ? { webTargets: destinations } : {}), ...(codeMode ? { codeMode: true } : {}), ...(access.length ? { access } : {}),
+        ...(destinations.length ? { webTargets: destinations } : {}), ...(codeMode ? { codeMode: true, printsExit: printsCommandExit(raw as string) } : {}), ...(access.length ? { access } : {}),
         ...(shellHint(name, raw) ? { commandHint: shellHint(name, raw) } : {}) }
       let args: Record<string, unknown> = {}
       if (command) {
@@ -294,7 +278,7 @@ export function parseSession(text: string): Session {
       calls.set(call, request)
       session.events.push(request)
     } else if (event && row.type === 'response_item' && (payload.type === 'function_call_output' || payload.type === 'custom_tool_call_output') && event.result === undefined) {
-      const decoded = toolOutput(payload.output, event.steps ?? [], event.codeMode === true)
+      const decoded = toolOutput(payload.output, event.steps ?? [], event.codeMode === true, event.printsExit)
       const hidden = event.access?.some(item => item.sensitive) || event.steps?.some(step => step.sensitive)
         || (event.codeMode && event.input === '[content hidden]')
       event.result = hidden ? '[content hidden]' : decoded.text

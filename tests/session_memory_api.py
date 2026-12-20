@@ -34,6 +34,7 @@ class MemoryEngine(Engine):
         self.commands = []
         self.execs = {}
         self.ids = itertools.count()
+        self.numeric_alias = False
 
 
 class Handler(DockerHandler):
@@ -44,9 +45,10 @@ class Handler(DockerHandler):
         path = parsed.path
         if path.endswith("/containers/" + FIRST + "/json"):
             self.reply(200, {"Id": FIRST, "State": {"Running": True, "StartedAt": self.server.started},
-                             "Config": {"User": "agent", "Entrypoint": ["codex"]}})
+                             "Config": {"User": "1000" if self.server.numeric_alias else "agent", "Entrypoint": ["codex"]}})
         elif path.endswith("/containers/" + FIRST + "/top"):
-            self.reply(200, {"Titles": ["PID", "USER", "COMMAND"], "Processes": [["1", "agent", "codex"]]})
+            user = "1000" if self.server.numeric_alias else "agent"
+            self.reply(200, {"Titles": ["PID", "USER", "COMMAND"], "Processes": [["1", user, "codex"]]})
         elif re.search(r"/exec/[^/]+/json$", path):
             cmd, status = self.server.execs[path.split("/")[-2]]
             self.reply(200, {"Running": False, "ExitCode": status})
@@ -56,7 +58,10 @@ class Handler(DockerHandler):
             if selected not in FILES:
                 self.reply(404, {"message": "missing"})
                 return
-            data = FILES[selected].encode()
+            value = FILES[selected]
+            if self.server.numeric_alias and selected == "/etc/passwd":
+                value = value.replace("agent:x:1000:", "node:x:1000:")
+            data = value.encode()
             buffer = io.BytesIO()
             with tarfile.open(fileobj=buffer, mode="w") as archive:
                 info = tarfile.TarInfo(selected.rsplit("/", 1)[-1])
@@ -94,6 +99,8 @@ class Handler(DockerHandler):
                     data = (PROJECT + "\n").encode()
                 elif "log" in cmd:
                     data = (REV + "\t1767229201\n").encode()
+                    if self.server.numeric_alias:
+                        data, status = b"", 1
                 elif "ls-tree" in cmd:
                     data = ("100644 blob " + BLOB + "\tAGENTS.md\0").encode()
                 elif "cat-file" in cmd:
@@ -152,6 +159,18 @@ def main():
                     assert memory("list", 409, engine="different-engine") == "engine_changed"
                     assert memory("list", 400, selection="../bad") == "unsupported"
                     assert memory("list", 400, profile="other") == "unsupported"
+                    # The process UID is the profile key even when passwd resolves
+                    # it to a different account name. History can fail independently.
+                    engine.numeric_alias = True
+                    alias = request(base + "/auto?agent=codex&profile=1000&engine=fixture-engine&settings=false")
+                    assert alias["profile_options"] == ["1000"] and alias["profile"]["user"] == "node"
+                    assert alias["profile"]["verified"] and alias["session_key"]
+                    params.update(profile="1000", selection=alias["session_key"])
+                    assert memory("list", 400, profile="node") == "unsupported"
+                    catalog = memory("list")
+                    key = next(f["key"] for f in catalog["files"] if f["path"] == FILE)
+                    assert "Run tests" in memory("content", key=key, revision="current")["content"]
+                    assert memory("history", key=key)["history_available"] is False
             finally:
                 engine.shutdown()
                 worker.join()

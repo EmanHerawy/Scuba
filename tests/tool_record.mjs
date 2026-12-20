@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { codeSteps, directStep, displayText, toolOutput } from '../app/tool-record.ts'
+import { codeSteps, directStep, displayText, printsCommandExit, toolOutput } from '../app/tool-record.ts'
 import { parseSession } from '../app/session.ts'
 import { commandEvent, eventLabel, outcome, toolNames } from '../app/activity-filters.ts'
 
@@ -17,7 +17,7 @@ const web = codeSteps('const r = await tools.web__run({search_query:[{q:"weather
 assert.equal(web[0].label, 'Web search')
 assert.match(web[0].request, /weather Cairo/)
 const header = { type: 'input_text', text: 'Script completed\nWall time 0.1 seconds\nOutput:\n' }
-const result = toolOutput([header, {type:'input_text',text:JSON.stringify({exit_code:1,output:'not found'})}], steps, true)
+const result = toolOutput([header, {type:'input_text',text:JSON.stringify({exit_code:1,output:'not found'})}], steps, true, printsCommandExit(code))
 assert.equal(result.reportedExit, 1)
 assert.equal(result.text, 'not found')
 assert.equal(toolOutput([header, {type:'input_text',text:'weather result'}], web, true).text, 'weather result')

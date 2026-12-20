@@ -8,6 +8,10 @@ export function toolNames(event: AgentEvent): string[] {
   return event.steps?.length ? event.steps.map(step => step.name) : toolEvent(event) ? [event.title] : []
 }
 export function outcome(event: AgentEvent): Outcome {
+  if (event.fileChangeStatus === 'failed') return 'error'
+  if (event.fileChangeStatus === 'completed') return 'success'
+  if (event.fileChangeStatus === 'declined' || event.fileChangeStatus === 'unknown') return 'missing'
+  if (event.commandStatus === 'declined') return 'missing'
   if (event.failed === true || (event.execution && event.exit !== 0)) return 'error'
   if (event.execution || event.failed === false) return 'success'
   return event.result !== undefined ? 'result' : 'missing'

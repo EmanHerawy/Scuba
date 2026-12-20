@@ -1,6 +1,6 @@
 export type SensitiveReason = 'environment' | 'credential-directory' | 'credential-config' | 'ssh-key' | 'key-extension'
 export type FileAccess = {
-  operation: 'Read' | 'Edit' | 'Change'; target: string; sensitive: boolean; inferred?: boolean; sensitivityReason?: SensitiveReason
+  operation: 'Read' | 'Edit' | 'Change'; target: string; sensitive: boolean; inferred?: boolean; reportedChange?: boolean; sensitivityReason?: SensitiveReason
   folder?: { path: string; scope: 'primary' | 'outside' }
 }
 

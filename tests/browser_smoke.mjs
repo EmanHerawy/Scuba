@@ -210,7 +210,7 @@ try {
       if (url.startsWith('/api/passport/') && url.includes('/memory?')) {
         const q = new URL(url, location.href).searchParams
         const action = q.get('action'), revision = q.get('revision')
-        window.memoryCalls.push({ action, revision })
+        window.memoryCalls.push({ action, revision, profile: q.get('profile') })
         return Promise.resolve(Response.json({
           files: [{ key: 'instruction-file', path: '/workspace/AGENTS.md', scope: 'Project', kind: 'Instructions', modified_ms: Date.now() }],
           partial: false, observed_ms: Date.now(), content: action === 'content' ? revision === 'current' ? 'Run all tests' : 'Run tests' : null,
@@ -273,8 +273,8 @@ try {
         const text = activeRows.map(row => JSON.stringify({ ...row, timestamp: row.timestamp ?? timestamp })).join(String.fromCharCode(10))
         return Promise.resolve(Response.json({
           configured_image: 'fishbowl-codex:0.177.4', agent: 'codex', identity_source: 'Container entrypoint',
-          started_at: timestamp, profile: { user: 'agent', home: '/home/agent', config_home: '/home/agent/.codex', verified: true },
-          profile_options: ['agent'], settings_checked: catalog,
+          started_at: timestamp, profile: { user: 'node', home: '/home/node', config_home: '/home/node/.codex', verified: true },
+          profile_options: ['1000'], settings_checked: catalog,
           settings: catalog ? [
             { key: 'approval', label: 'Approval policy', status: 'ready', value: 'on-request', source: '~/.codex/config.toml', field: 'approval_policy', note: null, items: [] },
             { key: 'sandbox', label: 'Sandbox mode', status: 'ready', value: 'workspace-write', source: '~/.codex/config.toml', field: 'sandbox_mode', note: null, items: [] },
@@ -347,9 +347,9 @@ try {
   await waitFor(() => evaluate('!!document.querySelector(".session-link-row")'))
   await evaluate('Array.from(document.querySelectorAll(".session-link-row")).find(b => b.textContent.includes("Recorded settings")).focus(); Array.from(document.querySelectorAll(".session-link-row")).find(b => b.textContent.includes("Recorded settings")).click()')
   await waitFor(() => evaluate('!!document.querySelector(".session-inspector[open]")'))
-  await centeredDialog('.session-inspector', 900)
+  await centeredDialog('.session-inspector[open]', 900)
   await viewport(320, 800)
-  await centeredDialog('.session-inspector')
+  await centeredDialog('.session-inspector[open]')
   await viewport(1440, 900)
   await key('Escape')
   await waitFor(() => evaluate('!document.querySelector(".session-inspector[open]")'))
@@ -391,6 +391,26 @@ try {
   await key('Escape')
   await waitFor(() => evaluate('!document.querySelector(".instructions-memory-modal[open]")'))
   await waitFor(() => evaluate('document.activeElement.hasAttribute("data-memory-entry")'))
+  assert.equal(await evaluate('window.memoryCalls.every(c => c.profile === "1000")'), true)
+  // Access keeps its search, filters and tree focus when visiting Activity.
+  await evaluate('Array.from(document.querySelectorAll(".session-page-tabs button")).find(b => b.textContent === "Access").click()')
+  await waitFor(() => evaluate('document.querySelectorAll(".access-page .access-search input").length === 2'))
+  await evaluate('document.querySelectorAll(".access-page .access-search input")[1].focus()')
+  await type('example')
+  await evaluate('document.querySelectorAll(".access-page .access-search button")[1].click()')
+  await evaluate('(() => { const s = document.querySelectorAll(".access-page .access-card")[1].querySelector(".access-filters select"); s.value = "Search"; s.dispatchEvent(new Event("change", {bubbles:true})); })()')
+  await evaluate('Array.from(document.querySelectorAll(".access-card:not([hidden]) [role=treeitem]")).find(e => e.querySelector(".access-tree-row")?.textContent.includes("example") && !e.hasAttribute("aria-expanded"))?.focus()')
+  await evaluate('document.activeElement.click()')
+  await waitFor(() => evaluate('!!document.querySelector(".access-inspector[open]")'))
+  await evaluate('Array.from(document.querySelectorAll(".access-inspector button")).find(b => b.textContent === "View in Activity").click()')
+  await waitFor(() => evaluate('!document.querySelector(".access-inspector[open]")'))
+  await evaluate('Array.from(document.querySelectorAll(".session-page-tabs button")).find(b => b.textContent === "Access").click()')
+  await waitFor(() => evaluate('document.activeElement.getAttribute("role") === "treeitem"'))
+  assert.equal(await evaluate('document.querySelectorAll(".access-page .access-search input")[1].value'), 'example')
+  assert.equal(await evaluate('!!document.querySelectorAll(".access-page .access-card")[1].querySelector(".access-filters")'), true)
+  assert.equal(await evaluate('document.querySelectorAll(".access-page .access-card")[1].querySelector(".access-filters select").value'), 'Search')
+  assert.equal(await evaluate('Array.from(document.querySelectorAll(".session-page-tabs button")).some(b => b.textContent === "Files")'), false)
+  await evaluate('Array.from(document.querySelectorAll(".session-page-tabs button")).find(b => b.textContent === "Overview").click()')
   await evaluate('document.querySelector("[data-insights-entry=Overview]").click()')
   await waitFor(() => evaluate('!!document.querySelector(".session-insights-modal[open]")'))
   await evaluate('document.querySelector(".session-insights-modal .as-time-label").click()')

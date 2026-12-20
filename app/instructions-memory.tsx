@@ -41,7 +41,7 @@ function fileRows(session: Session, catalog?: MemoryResponse): Row[] {
     key: file.key, path: file.path, scope: file.scope, kind: file.kind, file,
     load: loads.filter(l => l.path === file.path).at(-1)
   }))
-  // Recorded requests remain visible even when the current file cannot be found.
+// Session records remain visible even when the current file cannot be found.
   for (const event of session.timelineEvents ?? session.events) for (const target of event.fileTargets ?? []) {
     const path = target.path && safeMemoryPath(target.path)
     if (!path || target.masked || rows.some(r => r.path === path)) continue
@@ -133,7 +133,7 @@ export function InstructionsMemory({ session, source, catalog, close, onActivity
           {rows.filter(r => r.kind === kind).map(r => <button className="memory-file-row" key={r.key}
             onClick={() => selectFile(r.key)}>
             <span><strong>{basename(r.path)}</strong><small>{r.path}</small></span>
-            <span>{r.scope}</span><span>{r.load ? 'Load recorded' : r.file ? 'Found' : 'Request recorded'}</span>
+            <span>{r.scope}</span><span>{r.load ? 'Load recorded' : r.file ? 'Found' : 'Session record'}</span>
             <time>{date(r.file ? catalog.data?.observed_ms : r.load?.at ?? memoryRequests(session, r.path).at(-1)?.event.at)}</time><b>›</b>
           </button>)}
           {!rows.some(r => r.kind === kind) && <p className="insight-note">No {kind.toLowerCase()} evidence available.</p>}
@@ -151,11 +151,14 @@ export function InstructionsMemory({ session, source, catalog, close, onActivity
           <pre className="memory-content">{contents.current.text}</pre>
         </> : !loading && <p className="insight-note">Current content is unavailable.</p>)}
         {tab === 'History' && <>
-          <section className="insight-section"><h3>Session requests</h3>
+          <section className="insight-section"><h3>Session interactions</h3>
             {requests.length ? requests.map((r, i) => <button className="insight-list-row" key={i}
               onClick={() => onActivity(r.event, { key: row.key, tab: 'History' })}>
-              <span>{date(r.event.at)} · {r.operation} requested</span><strong>{r.evidence}</strong><b>View in Activity ›</b>
-            </button>) : <p className="insight-note">No matching requests in retained records.</p>}
+              <span>{date(r.event.at)} · {r.operation} {r.evidence === 'File change record'
+                ? r.event.fileChangeStatus === 'completed' ? 'completed (reported)' : r.event.fileChangeStatus === 'failed'
+                  ? 'failed' : 'status unavailable' : r.evidence === 'Code hint' || r.evidence === 'Shell hint' ? 'unverified' : 'requested'}</span>
+              <strong>{r.evidence}</strong><b>View in Activity ›</b>
+            </button>) : <p className="insight-note">No matching interactions in retained records.</p>}
           </section>
           {row.load && <section className="insight-section"><h3>Recorded load</h3>
             <p>{date(row.load.at)} · {row.load.source} · Record {row.load.row}</p></section>}
@@ -166,7 +169,7 @@ export function InstructionsMemory({ session, source, catalog, close, onActivity
               }}><span>{date(c.at)}</span><strong>{c.revision.slice(0, 10)}</strong><b>Compare ›</b></button>)
               : <p className="insight-note">{loading ? 'Checking Git history…' : 'Git history is unavailable or has no recorded commits for this file.'}</p>}
           </section>
-          <p className="insight-note">Requests describe intended operations. Authorship of filesystem changes is unknown.</p>
+          <p className="insight-note">Requests describe intended operations. Reported changes do not establish current file state or authorship.</p>
         </>}
         {tab === 'Changes' && <>
           {history?.history_available && !!history.commits?.length ? <>

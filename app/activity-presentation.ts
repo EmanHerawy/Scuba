@@ -33,6 +33,8 @@ function stepType(step: ToolStep): ActivityType {
 export function activityType(event: AgentEvent): ActivityType {
   if (event.kind === 'User request') return 'user'
   if (event.kind === 'Assistant response') return 'assistant'
+  if (event.fileChangeStatus) return 'change'
+  if (event.runtimeRecord === 'command') return 'command'
   if (event.search) return 'discovery'
   if (event.mcp) return 'mcp'
   // Literal code can contain an MCP call that never ran. A runtime record
@@ -63,7 +65,7 @@ export function activityPreview(event: AgentEvent) {
     : event.search.definitions + ' returned entries'
   if (event.mcp) return event.mcp.server + ' · ' + event.mcp.tool
   if (event.codeMode && event.steps?.length === 1 && stepType(event.steps[0]) === 'mcp')
-    return event.steps[0].name.replace(/^mcp__/, '').split('__').join(' · ') + ' · In code'
+    return event.steps[0].name.replace(/^mcp__/, '').split('__').join(' · ') + ' · Possible script request'
   if (event.access?.length) {
     const target = event.access[0].target
     return target + (event.access.length > 1 ? ' · +' + (event.access.length - 1) + ' targets' : '')
@@ -78,6 +80,8 @@ export function activityPreview(event: AgentEvent) {
 
 export function activityStatus(event: AgentEvent): string | undefined {
   if (!toolEvent(event)) return undefined
+  if (event.fileChangeStatus) return event.fileChangeStatus === 'completed' ? 'Change completed (reported)'
+    : event.fileChangeStatus === 'failed' ? 'Change failed' : event.fileChangeStatus === 'declined' ? 'Change declined' : 'Change status unavailable'
   if (event.commandStatus === 'declined') return 'Execution declined'
   if (event.search?.reportedByCode) return 'Code-reported result'
   if (event.codeMode && event.steps?.some(step => step.name === 'tool_search'))
@@ -96,7 +100,8 @@ export function activityStatus(event: AgentEvent): string | undefined {
   }
   const status = outcome(event)
   if (event.execution && event.exit != null)
-    return 'Exit ' + event.exit + (event.reportedByCode ? ' reported' : '')
+    return (event.exit === 0 && !event.failed ? 'Command completed' : 'Command failed') + ' (exit code ' + event.exit + ')'
+      + (event.reportedByCode ? ' · script report' : '')
   if (status === 'error') return 'Error reported'
   if (status === 'success') return 'No error reported'
   if (status === 'result') return 'Result recorded'
@@ -104,6 +109,8 @@ export function activityStatus(event: AgentEvent): string | undefined {
 }
 
 export function activitySource(event: AgentEvent) {
+  if (event.fileChangeStatus) return 'Session · file change record'
+  if (event.runtimeRecord === 'command') return 'Session · command execution record'
   if (event.search?.reportedByCode) return 'Session · code-reported search'
   if (event.search) return 'Session · tool search record'
   if (event.mcp) return 'Session · MCP runtime record'

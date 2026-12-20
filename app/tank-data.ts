@@ -10,6 +10,14 @@ export type Discovery = {
 }
 export type DiscoveryState = Discovery | { outcome: 'pending' | 'unavailable'; id: string }
 export type Sources = { logs: boolean; processes: boolean; metrics: boolean }
+export function observationStatus(enabled: boolean, state: string | null | undefined, status?: string, sampled = false) {
+  if (!enabled) return 'Disabled'
+  if (state && ['exited', 'dead', 'created', 'removing'].includes(state.toLowerCase()))
+    return sampled ? 'Stopped · historical' : 'Stopped'
+  if (state === 'paused') return sampled ? 'Paused · historical' : 'Paused'
+  if (state === 'restarting') return sampled ? 'Restarting · historical' : 'Restarting'
+  return status ?? 'Awaiting sample'
+}
 export type Overview = ContainerSecurity & {
   created_at: string | null; started_at: string | null; finished_at: string | null; state: string | null
   restart_count: number | null; memory_limit: number | null; cpu_limit: number | null

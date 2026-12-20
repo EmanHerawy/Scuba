@@ -1,13 +1,12 @@
 import { fileAccess } from './access.ts'
 const sensitivityReason = (path: string) => fileAccess('Read', { file_path: path })[0]?.sensitive
-import type { FileAccess } from './access.ts'
 import { outcome } from './activity-filters.ts'
 import { displayText, sensitiveInput } from './tool-record.ts'
 import type { ToolStep } from './tool-record.ts'
 import type { AgentEvent } from './session'
 
 export type FileOperation = 'Read' | 'Write' | 'Edit' | 'Create' | 'Delete' | 'Change'
-export type FileEvidence = 'Tool request' | 'Shell hint' | 'Code hint'
+export type FileEvidence = 'Tool request' | 'Shell hint' | 'Code hint' | 'File change record'
 export type Scope = 'Workspace' | 'Outside workspace' | 'Location unknown'
 export type FileTarget = {
   id: string; label: string; path?: string; root?: string; scope: Scope
@@ -63,7 +62,7 @@ function makeTarget(raw: string, operation: FileOperation, evidence: FileEvidenc
 }
 
 // Only structured file tools, patch headers and simple single-file shell reads.
-export function fileTargets(name: string, raw: unknown, context: PathContext, eventKey: number): FileTarget[] {
+export function fileTargets(name: string, raw: unknown, context: PathContext, eventKey: number | string): FileTarget[] {
   const tool = name.toLowerCase(), args = argsOf(raw)
   const items: { path: string; operation: FileOperation; evidence: FileEvidence; patch?: string }[] = []
   const path = [args.file_path, args.filePath, args.path, args.notebook_path].find(v => typeof v === 'string')
@@ -96,13 +95,31 @@ export function fileTargets(name: string, raw: unknown, context: PathContext, ev
   })
 }
 
-// Code-mode literals describe possible requests. Their reduced names cannot
-// establish a directory or a shared file identity.
-export function codeFileHints(access: FileAccess[], eventKey: number): FileTarget[] {
-  return access.map((item, index) => ({
-    id: 'hint:' + eventKey + ':' + index, label: item.target, scope: 'Location unknown',
-    operation: item.operation, evidence: 'Code hint', masked: item.sensitive
-  }))
+// Literal requests retain their paths when the submitted code supplies one.
+export function codeFileHints(steps: ToolStep[], context: PathContext, eventKey: number): FileTarget[] {
+  return steps.flatMap((step, index) => {
+    if (step.sensitive) return step.access.map((item, n): FileTarget => ({
+      id: 'hidden:' + eventKey + ':' + index + ':' + n, label: 'Path hidden',
+      scope: 'Location unknown', operation: item.operation, evidence: 'Code hint', masked: true
+    }))
+    const raw = ['exec_command', 'shell', 'shell_command', 'bash'].includes(step.name.toLowerCase())
+      ? { cmd: step.request } : step.request
+    return fileTargets(step.name, raw, context, eventKey + ':step:' + index).map(({ proposedPatch: _patch, ...target }) => ({
+      ...target, evidence: 'Code hint' as const
+    }))
+  })
+}
+
+// Codex reports file changes as a path-keyed map. Never retain file contents
+// or diffs from these records in the access index.
+export function reportedFileTargets(changes: unknown, context: PathContext, eventKey: number): FileTarget[] {
+  const entries: [string, unknown][] = Array.isArray(changes)
+    ? changes.map(value => [String(obj(value).path ?? ''), obj(value).kind ?? obj(value).type])
+    : Object.entries(obj(changes)).map(([path, value]) => [path, obj(value).type])
+  return entries.slice(0, 100).flatMap(([path, kind], index) => {
+    const operation = kind === 'add' ? 'Create' : kind === 'update' ? 'Edit' : kind === 'delete' ? 'Delete' : undefined
+    return path && operation ? [makeTarget(path, operation, 'File change record', context, eventKey + ':' + index)] : []
+  })
 }
 
 function safeEndpoint(raw: unknown, action: 'Fetch' | 'Open' | 'Find'): Destination | undefined {
@@ -206,7 +223,10 @@ export function accessEntries(records: AccessEvent[]) {
   }
   return { files, network }
 }
-export const entryStatus = (event: AgentEvent) => {
+export const entryStatus = (event: AgentEvent, target?: FileTarget) => {
+  if (event.fileChangeStatus && target && target.evidence !== 'File change record') return 'Request recorded'
+  if (event.fileChangeStatus) return event.fileChangeStatus === 'completed' ? 'Change completed (reported)'
+    : event.fileChangeStatus === 'failed' ? 'Change failed' : event.fileChangeStatus === 'declined' ? 'Change declined' : 'Change status unavailable'
   if (event.commandStatus === 'declined') return 'Execution declined'
   if (event.kind === 'Command' && event.execution && event.exit != null && !event.reportedByCode)
     return 'Command exited ' + event.exit

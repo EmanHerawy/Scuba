@@ -29,7 +29,7 @@ export function capabilities(records: AgentEvent[]) {
     row.last = Math.max(row.last, event.at); row.events.push(event); map.set(name, row)
   }
   for (const event of records) {
-    if (!toolEvent(event) || event.search?.standalone) continue
+    if (!toolEvent(event) || event.search?.standalone || event.runtimeRecord) continue
     const names = event.codeMode ? ['exec (code mode)'] : toolNames(event)
     // A code block can mention many calls without proving they ran.
     for (const name of new Set(names)) {
@@ -57,7 +57,8 @@ export function folderGroups(records: AgentEvent[]): FolderGroup[] {
     const key = scope + ':' + label
     const group = groups.get(key) ?? { key, label, scope, entries: [], counts: { Read: 0, Edit: 0, Change: 0 }, requests: 0 }
     // A result on submitted code or a shell request does not prove a file operation.
-    const reported = outcome(event) === 'success' && !event.codeMode && !access.inferred && !commandEvent(event)
+    const reported = event.fileChangeStatus ? access.reportedChange === true && event.fileChangeStatus === 'completed'
+      : outcome(event) === 'success' && !event.codeMode && !access.inferred && !commandEvent(event)
     group.entries.push({ event, access, reported })
     if (reported) group.counts[access.operation]++
     else group.requests++
@@ -69,11 +70,15 @@ export function folderGroups(records: AgentEvent[]): FolderGroup[] {
 }
 
 export function usage(records: AgentEvent[]) {
-  const requests = records.filter(event => toolEvent(event) && !event.search?.standalone)
+  const requests = records.filter(event => toolEvent(event) && !event.search?.standalone && !event.runtimeRecord)
+  const commands = records.filter(event => toolEvent(event) && !event.codeMode && commandEvent(event))
   return {
     user: records.filter(event => event.kind === 'User request').length,
     tools: requests.length,
-    commands: requests.filter(event => !event.codeMode && commandEvent(event)).length,
-    errors: requests.filter(event => outcome(event) === 'error').length
+    commands: commands.length,
+    errors: records.filter(event => toolEvent(event) && !event.search?.standalone && outcome(event) === 'error').length
   }
 }
+
+export const scriptCommandResults = (records: AgentEvent[]) => records.filter(event =>
+  event.codeMode && event.reportedByCode && event.execution && commandEvent(event)).length

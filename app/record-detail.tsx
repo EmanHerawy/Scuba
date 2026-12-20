@@ -24,6 +24,12 @@ export function RecordDetail({ event }: { event: AgentEvent }) {
     <p className="timeline-note">{activityStatus(event)}{event.completedAt != null && ' · ' + stamp(event.completedAt)}</p>
   </div>
   return <div className="timeline-detail">
+    {event.fileChangeStatus && <div className="timeline-mcp-evidence">
+      <strong>File change record</strong>
+      <p className="timeline-note">{activityStatus(event)}. The session reports this change. Current file state and authorship are unverified.</p>
+      <ul>{event.fileTargets?.filter(target => target.evidence === 'File change record').map(target =>
+        <li key={target.id + ':' + target.operation}>{target.operation} · {target.path ?? target.label}</li>)}</ul>
+    </div>}
     {event.mcp && <div className="timeline-mcp-evidence">
       <strong>MCP runtime record</strong>
       <p className="timeline-note">Server · {event.mcp.server} · Tool · {event.mcp.tool}
@@ -34,14 +40,14 @@ export function RecordDetail({ event }: { event: AgentEvent }) {
     {!!event.access?.length && <p className="timeline-note">File operations shown here are requests. Actual access or changes require independent evidence.</p>}
     {event.steps?.length ? <div className="timeline-steps">{event.steps.map((step, index) =>
       <details key={index} className="timeline-part" open={event.steps?.length === 1}>
-        <summary>{step.label} <span>{step.name}{step.inferred ? ' · In code' : ''}</span></summary>
+        <summary>{step.label} <span>{step.name}{step.inferred ? ' · Possible script request' : ''}</span></summary>
         {step.request ? <pre>{step.request}</pre> : <p className="timeline-note">Arguments were not available as literal data.</p>}
-      </details>)}</div> : <p className="timeline-note">Tool arguments are unavailable.</p>}
-    <details className="timeline-part" open>
+      </details>)}</div> : !event.fileChangeStatus && <p className="timeline-note">Tool arguments are unavailable.</p>}
+    {!event.fileChangeStatus && <details className="timeline-part" open>
       <summary>{event.codeMode ? 'Returned code output' : 'Returned output'}
         {event.reportedByCode && <span>Exit {event.exit} reported in code output</span>}</summary>
       {event.result !== undefined ? <pre>{event.result}</pre> : <p className="timeline-note">No matching result was recorded.</p>}
-    </details>
+    </details>}
     <p className="timeline-note">
       {event.completedAt != null && <>{event.mcp ? 'MCP status recorded' : 'Result recorded'} {stamp(event.completedAt)}. </>}
       {event.codeMode && !event.reportedByCode && 'The code output does not establish an individual tool outcome. '}

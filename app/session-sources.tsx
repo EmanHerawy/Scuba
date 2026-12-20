@@ -73,7 +73,7 @@ export function SessionSources({ session, records, checkedAt, settings, settings
     { label: 'Settings', value: session.settingsAt ? 'Last recorded · ' + date(session.settingsAt) : 'Not recorded',
       detail: 'Session permission and sandbox settings come from the session log. User settings were checked ' + date(settingsCheckedAt) + '.' },
     { label: 'Folder detail', value: number(fileRequests) + ' recognized requests',
-      detail: 'Files and Access show recognized file tools, patch headers and simple shell reads. Requests and code hints do not independently prove filesystem access.' },
+      detail: 'Access shows file change records, recognized file tools, patch headers and simple shell reads. Requests and code hints do not independently prove filesystem access.' },
     { label: 'Approval history', value: decisions.length ? number(decisions.length) + (decisions.length === 1 ? ' linked record · ' : ' linked records · ') + number(blocked) + ' blocked or denied' : 'No linked decisions',
       detail: 'Activity shows decisions supported by a linked record. A declined command can establish a block. The reviewer and prompt timing are often absent from the log.' },
     { label: 'Instructions & memory', value: obs?.baseInstructionsRecorded ? 'Base instructions recorded' : settingValue(instructions),

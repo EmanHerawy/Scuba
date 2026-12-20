@@ -4,7 +4,7 @@ import { MonitoringSettingsDialog } from './monitoring-settings'
 import { AgentPassport } from './passport'
 import { parseSession } from './session'
 import type { Session } from './session'
-import { fetchPassport } from './passport-data'
+import { fetchPassport, selectedProfileKey } from './passport-data'
 import type { Candidate, PassportMetadata } from './passport-data'
 import { sessionName } from './session-groups'
 import { SessionPage } from './session-page'
@@ -132,6 +132,7 @@ export function Dive({ id, agent, engine, view, onViewChange, onSessionChange, s
   }, [id, agent, engine, removed, refresh, aquariumOpen, watching, selection, catalog, profileChoice, passportRefresh, sessionRefresh])
   const sessionFiles = passport?.session_files ?? []
   const activeKey = selection
+  const memoryProfile = selectedProfileKey(profileChoice, passport?.profile_options)
   const session = loadedSession?.key === activeKey ? loadedSession.session : undefined
   const activeFile = sessionFiles.find(file => file.key === activeKey)
   function selectSession(key: string | null) {
@@ -175,8 +176,8 @@ export function Dive({ id, agent, engine, view, onViewChange, onSessionChange, s
       onSelect={selectSession} tab={sessionTab} onTab={setSessionTab} loading={passportLoading} error={passportError}
       checkedAt={passportCheckedAt} removed={removed} duringRun={activeFile?.during_run}
       settings={passport?.settings} settingsCheckedAt={settingsCheckedAt}
-      memorySource={passport?.profile?.verified && passport.session_key === selection
-        ? { id, agent, engine, profile: passport.profile.user ?? undefined, selection } : undefined}
+      memorySource={passport?.profile?.verified && memoryProfile && passport.session_key === selection
+        ? { id, agent, engine, profile: memoryProfile, selection } : undefined}
       watching={watching} onWatchingChange={setWatching}
       onRefresh={() => { setWatching(true); requestSessionRefresh(n => n + 1) }}/>}
   </div>

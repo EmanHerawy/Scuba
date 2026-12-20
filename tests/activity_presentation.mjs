@@ -34,7 +34,7 @@ for (const [path, reason] of [
 assert.equal(event('Read', {file_path:'/workspace/environment.ts'}).access[0].sensitive, false)
 assert.equal(event('exec_command', {cmd:'echo API_KEY=example'}).access.length, 0)
 const command = event('exec_command', {cmd:'npm test'}, { execution:true, exit:1, reportedByCode:true, codeMode:true })
-assert.equal(activityStatus(command), 'Exit 1 reported')
+assert.equal(activityStatus(command), 'Command failed (exit code 1) · script report')
 assert.equal(activitySource(command), 'Session · code request')
 assert.equal(activityStatus(event('Read', {file_path:'a.txt'}, {result:'ok'})), 'Result recorded')
 assert.equal(activityStatus(event('Read', {file_path:'a.txt'})), 'No result recorded')

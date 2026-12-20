@@ -3,7 +3,7 @@ import { Processes, TankLogs } from './tank-observation'
 import type { Seen } from './tank-observation'
 import { NetworkView } from './network-view'
 import { TankDialog } from './tank-dialog'
-import { age, agentNames, bytes, tankRead, withEngine } from './tank-data'
+import { age, agentNames, bytes, observationStatus, tankRead, withEngine } from './tank-data'
 import type { Agent, Container, Details, Discovery, Log, Metrics, Sample, Sources } from './tank-data'
 
 type Tab = 'Overview' | 'Storage' | 'Network' | 'Processes'
@@ -151,7 +151,7 @@ export function ViewTank({ container, engine, discovery, enabled, live, interval
   const uptime = Number.isFinite(elapsed) && elapsed >= 0 ? Math.floor(elapsed) : null
   const metric = samples.at(-1)?.data
   const sampleAge = (source: keyof Sources) => success[source] ? age(success[source]!) : 'No sample'
-  const status = (source: keyof Sources) => !enabled[source] ? 'Disabled' : sourceStatus[source] ?? 'Awaiting sample'
+  const status = (source: keyof Sources) => observationStatus(enabled[source], state, sourceStatus[source], !!success[source])
   const names = ['Overview', 'Storage', 'Network', 'Processes'] as const
   const historical = !live || state !== 'running' || Boolean(sampleError)
   const targets = discovery?.outcome === 'confirmed' ? discovery.targets : []

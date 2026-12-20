@@ -164,6 +164,20 @@ export function codeSteps(source: string): ToolStep[] {
 
 export function directStep(name: string, raw: unknown): ToolStep { return step(name, raw, false) }
 
+// Recognize the narrow script pattern that prints the runner's own exit code
+// in a separate text block. Arbitrary output containing "exit_code" is data.
+export type ExitPrint = 'text' | 'json'
+export function printsCommandExit(source: string): ExitPrint | undefined {
+  const start = /^\s*const\s+r\s*=\s*await\s+tools\.exec_command\s*\(/.exec(source)
+  if (!start || source.length > 65536) return undefined
+  const args = new Literals(source, start[0].length)
+  try { args.value(); args.space() } catch { return undefined }
+  const tail = source.slice(args.i)
+  if (/^\s*\)\s*;\s*text\(\s*r\.output\s*\)\s*;\s*(?:if\s*\(\s*r\.session_id\s*\)\s*text\(\s*`session_id=\$\{r\.session_id\}`\s*\)\s*;\s*)?(?:if\s*\(\s*r\.exit_code\s*!==\s*undefined\s*\)\s*)?text\(\s*`exit_code=\$\{r\.exit_code\}`\s*\)\s*;?\s*$/.test(tail)) return 'text'
+  if (/^\s*\)\s*;\s*text\(\s*JSON\.stringify\(\s*\{\s*exit_code\s*:\s*r\.exit_code\s*,\s*output\s*:\s*r\.output\s*\}\s*\)\s*\)\s*;?\s*$/.test(tail)) return 'json'
+  return undefined
+}
+
 function outputText(raw: unknown): string {
   if (typeof raw === 'string') return raw
   if (Array.isArray(raw)) return raw.map(item => {
@@ -173,7 +187,7 @@ function outputText(raw: unknown): string {
   return ''
 }
 
-export function toolOutput(raw: unknown, steps: ToolStep[], codeMode: boolean) {
+export function toolOutput(raw: unknown, steps: ToolStep[], codeMode: boolean, printsExit?: ExitPrint) {
   let text = outputText(raw)
   let reportedExit: number | undefined
   const hidden = steps.some(item => item.sensitive)
@@ -182,7 +196,15 @@ export function toolOutput(raw: unknown, steps: ToolStep[], codeMode: boolean) {
     const header = /^Script completed\r?\nWall time:? [^\r\n]+\r?\nOutput:\r?\n/.exec(text)
     if (header) text = text.slice(header[0].length).replace(/^\r?\n/, '')
     if (header && steps.length === 1 && steps[0].name === 'exec_command') {
-      try {
+      const blocks = Array.isArray(raw) ? raw : []
+      const last = object(blocks.at(-1))
+      const printed = printsExit === 'text' && blocks.length >= 3 && last.type === 'input_text' && typeof last.text === 'string'
+        ? /^exit_code=(-?\d{1,6})$/.exec(last.text) : null
+      if (printed) {
+        reportedExit = Number(printed[1])
+        text = text.replace(/\r?\nexit_code=-?\d{1,6}\s*$/, '')
+      }
+      if (printsExit === 'json' && last.type === 'input_text') try {
         const result = object(JSON.parse(text))
         if (typeof result.exit_code === 'number' && Number.isInteger(result.exit_code) && typeof result.output === 'string') {
           reportedExit = result.exit_code

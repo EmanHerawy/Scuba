@@ -37,6 +37,14 @@ export type PassportResponse = {
 }
 export type PassportMetadata = Omit<PassportResponse, 'session_text'> & { parseError?: boolean }
 
+// The resolved account name can differ from the Docker profile option (for
+// example, UID 1000 can resolve to account "node").
+export function selectedProfileKey(choice: string | null, options?: string[]): string | undefined {
+  if (!options?.length) return undefined
+  if (choice) return options.includes(choice) ? choice : undefined
+  return options.length === 1 ? options[0] : undefined
+}
+
 export async function fetchPassport(
   id: string, signal: AbortSignal, etag?: string | null, selection?: string | null,
   agent?: Harness, engine?: string | null, profile?: string | null, catalog = false

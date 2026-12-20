@@ -23,10 +23,14 @@ const action = (entry: Entry) => 'operation' in entry.target ? entry.target.oper
 const actionLabels: Record<string, string> = { Fetch: 'Page request', Open: 'Open request', Find: 'Find request' }
 const actionLabel = (value: string) => actionLabels[value] ?? value
 const evidence = (entry: Entry) => {
-  if (!('evidence' in entry.target)) return entry.target.inferred ? 'Possible request in code' : 'Web tool request'
+  if (!('evidence' in entry.target)) return entry.target.inferred ? 'Possible web request from a script' : 'Web tool request'
   return entry.target.evidence === 'Shell hint' ? 'Command suggests access'
-    : entry.target.evidence === 'Code hint' ? 'Possible request in code' : 'File tool request'
+    : entry.target.evidence === 'Code hint' ? 'Possible file request from a script'
+    : entry.target.evidence === 'File change record' ? 'File change record' : 'File tool request'
 }
+const unverified = (entry: Entry) => 'evidence' in entry.target
+  ? entry.target.evidence === 'Code hint' || entry.target.evidence === 'Shell hint' : entry.target.inferred === true
+const resultOf = (entry: Entry) => unverified(entry) ? 'missing' : outcome(entry.event)
 const patchFor = (entry: Entry) => 'operation' in entry.target ? entry.target.proposedPatch : undefined
 const searchable = (entry: Entry) => 'operation' in entry.target
   ? [entry.target.label, entry.target.path, entry.target.root, entry.target.scope].filter(Boolean).join(' ')
@@ -51,10 +55,18 @@ export function SessionAccess({ records, active, focusFiles, checkedAt, stale, l
   const modalTitle = useId()
   const dialog = useRef<HTMLDialogElement>(null)
   const origin = useRef<HTMLElement | null>(null)
+  const returnFocus = useRef<{ element: HTMLElement | null; x: number; y: number } | null>(null)
   const fileTreeRef = useRef<HTMLDivElement>(null)
   const lastFocusRequest = useRef(0)
   const current = panel?.column === 'files' ? findNode(files, panel.id) : panel ? findNode(network, panel.id) : undefined
   const webRecords = records.some(event => activityType(event) === 'web')
+  useLayoutEffect(() => {
+    if (!active || !returnFocus.current) return
+    const { element, x, y } = returnFocus.current
+    returnFocus.current = null
+    if (element?.isConnected) element.focus({ preventScroll: true })
+    window.scrollTo({ left: x, top: y, behavior: 'instant' })
+  }, [active])
   useLayoutEffect(() => {
     if (!active || !focusFiles || lastFocusRequest.current === focusFiles) return
     lastFocusRequest.current = focusFiles
@@ -75,22 +87,26 @@ export function SessionAccess({ records, active, focusFiles, checkedAt, stale, l
     origin.current = null
   }
   function open(column: Column, id: string) { setPatch(null); setPanel({ column, id }) }
-  function visit(event: AgentEvent) { close(); onActivity({ key: event.key, at: event.at }) }
+  function rememberLocation() {
+    returnFocus.current = { element: origin.current ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null),
+      x: window.scrollX, y: window.scrollY }
+  }
+  function visit(event: AgentEvent) { rememberLocation(); close(); onActivity({ key: event.key, at: event.at }) }
   const history: Entry[] = current?.entries ?? []
   const file = panel?.column === 'files' ? history[0] as FileEntry | undefined : undefined
   const changes = file?.target.proposedPatch
   const first = history.at(-1)?.event.at, last = history[0]?.event.at
   const deleted = panel?.column === 'files' && history.filter(row => 'operation' in row.target
-    && row.target.evidence === 'Tool request' && outcome(row.event) === 'success'
+    && (row.target.evidence === 'Tool request' || row.target.evidence === 'File change record') && outcome(row.event) === 'success'
     && row.target.operation !== 'Read').at(0)?.target
   const deletion = deleted && 'operation' in deleted && deleted.operation === 'Delete'
   return <div className="access-page">
     <div className="access-columns">
       <div ref={fileTreeRef}><AccessColumn title="Files & folders" column="files" entries={entries.files} build={fileTree}
-        onOpen={id => open('files', id)} /></div>
+        resetRequest={focusFiles} onOpen={id => open('files', id)} /></div>
       <AccessColumn title="Web activity" column="network" entries={entries.network} build={networkTree}
         onOpen={id => open('network', id)}
-        emptyActions={<>{webRecords && <button onClick={onWebActivity}>View web activity</button>}
+        emptyActions={<>{webRecords && <button onClick={() => { rememberLocation(); onWebActivity() }}>View web activity</button>}
           </>}/>
     </div>
     <div className="access-footer"><span>{stale ? 'Last successful observation' : 'Selected session'} · {checkedAt ? 'Checked ' + relative(checkedAt) + (Date.now() - checkedAt >= 60000 && Date.now() - checkedAt < 86400000 ? ' ago' : '') : 'Check unavailable'}
@@ -114,7 +130,7 @@ export function SessionAccess({ records, active, focusFiles, checkedAt, stale, l
               <tbody>{history.map((row, index) => <tr key={row.event.key + ':' + index}>
                 <td data-label="When"><time dateTime={new Date(row.event.at).toISOString()}>{absoluteTime(row.event.at)}</time></td>
                 <td data-label="Action"><strong>{actionLabel(action(row))}</strong></td>
-                <td data-label="Evidence">{evidence(row)}</td><td data-label="Outcome">{'inferred' in row.target && row.target.inferred ? 'Execution unverified' : entryStatus(row.event)}</td>
+                <td data-label="Evidence">{evidence(row)}</td><td data-label="Outcome">{unverified(row) ? 'Access unverified' : entryStatus(row.event, 'operation' in row.target ? row.target : undefined)}</td>
                 <td data-label="Details"><div className="access-history-actions">
                   <button onClick={() => visit(row.event)}>View in Activity</button>
                   {patchFor(row) && <button onClick={() => setPatch(patchFor(row) ?? null)}>View changes</button>}
@@ -130,14 +146,17 @@ export function SessionAccess({ records, active, focusFiles, checkedAt, stale, l
   </div>
 }
 
-function AccessColumn<T extends Entry>({ title, column, entries, build, onOpen, emptyActions }: {
+function AccessColumn<T extends Entry>({ title, column, entries, build, onOpen, emptyActions, resetRequest }: {
   title: string; column: Column; entries: T[]; build: (entries: T[]) => AccessNode<T>[]
-  onOpen: (id: string) => void; emptyActions?: React.ReactNode
+  onOpen: (id: string) => void; emptyActions?: React.ReactNode; resetRequest?: number
 }) {
   const [query, setQuery] = useState('')
   const [filterOpen, setFilterOpen] = useState(false)
   const [act, setAct] = useState('all'), [result, setResult] = useState('all')
   const [scope, setScope] = useState('all'), [source, setSource] = useState('all')
+  useLayoutEffect(() => {
+    if (resetRequest) { reset(); setFilterOpen(false) }
+  }, [resetRequest])
   const initial = useMemo(() => build(entries), []) // initial expansion stays stable as records arrive
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set(initial.filter(n => n.kind === 'group'
     && (n.id === 'search:' || n.id === 'reference:' || n.id.startsWith('workspace:') || (!initial.some(x => x.id.startsWith('workspace:')) && n.id === 'Location unknown'))).map(n => n.id)))
@@ -145,7 +164,7 @@ function AccessColumn<T extends Entry>({ title, column, entries, build, onOpen, 
   const tree = useRef<HTMLDivElement>(null)
   const order = useRef(new Map<string, number>())
   const filtered = entries.filter(row => (!query.trim() || searchable(row).toLowerCase().includes(query.trim().toLowerCase()))
-    && (act === 'all' || action(row) === act) && (result === 'all' || ('inferred' in row.target && row.target.inferred ? 'missing' : outcome(row.event)) === result)
+    && (act === 'all' || action(row) === act) && (result === 'all' || resultOf(row) === result)
     && (source === 'all' || ('evidence' in row.target ? row.target.evidence : 'Tool request') === source)
     && (scope === 'all' || ('scope' in row.target && row.target.scope === scope)))
   const nodes = build(filtered)
@@ -189,7 +208,7 @@ function AccessColumn<T extends Entry>({ title, column, entries, build, onOpen, 
       <div className="access-tree-row" style={{ paddingInlineStart: 8 + depth * 14 }}>
         <span className="access-tree-name"><i aria-hidden="true">{item.kind === 'group' ? open ? '▾' : '▸' : '·'}</i>{item.label}</span>
         <span>{latest && actionLabel(action(latest))}
-          {latest && 'inferred' in latest.target && latest.target.inferred && <small>In code</small>}</span>
+          {latest && 'inferred' in latest.target && latest.target.inferred && <small>Possible script request</small>}</span>
         {last != null && <time title={absoluteTime(last)} dateTime={new Date(last).toISOString()}>{relative(last)}</time>}
       </div>
       {item.kind === 'group' && open && <div role="group">{stable(item.children).map(child => render(child, false, depth + 1))}</div>}
@@ -217,7 +236,7 @@ function AccessColumn<T extends Entry>({ title, column, entries, build, onOpen, 
       {column === 'files' && <><label>Scope<select value={scope} onChange={e => setScope(e.target.value)}><option value="all">All scopes</option>
         {['Workspace', 'Outside workspace', 'Location unknown'].map(s => <option key={s}>{s}</option>)}</select></label>
         <label>Evidence<select value={source} onChange={e => setSource(e.target.value)}><option value="all">All evidence</option>
-          {[['Tool request', 'File tool request'], ['Shell hint', 'Command suggests access'], ['Code hint', 'Possible request in code']].map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label></>}
+          {[['Tool request', 'File tool request'], ['Shell hint', 'Command suggests access'], ['Code hint', 'Possible file request from a script'], ['File change record', 'File change record']].map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label></>}
     </div>}
     {activeFilters && <button className="access-clear" onClick={reset}>Clear filters</button>}
     {entries.length ? <>
