@@ -1,0 +1,9 @@
+dialog.appendix-modal { height: fit-content; overflow: hidden; }
+dialog.appendix-modal[open], .appendix-modal .data-modal-surface { display: flex; flex-direction: column; }
+.appendix-modal .data-modal-surface { min-height: 0; max-height: inherit; overflow: hidden; }
+.appendix-modal .data-modal-header {
+  flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: clamp(14px, 2.5vw, 28px); background: #162f3b; border-bottom: 1px solid #385568;
+}
+.appendix-modal .data-modal-header button { flex: none; }
+.appendix-modal .data-modal-body { flex: 1 1 auto; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: clamp(16px, 2.5vw, 28px); }

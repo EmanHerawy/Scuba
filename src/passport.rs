@@ -25,7 +25,8 @@ use std::{
 const LIMIT: usize = 2 * 1024 * 1024;
 const DISCOVERY_LIMIT: usize = 128 * 1024;
 const HEAD_LIMIT: usize = 512 * 1024;
-const TAIL_LIMIT: usize = LIMIT - HEAD_LIMIT;
+const GAP_MARKER: &[u8] = b"{\"type\":\"scuba_window_gap\"}\n";
+const TAIL_LIMIT: usize = LIMIT - HEAD_LIMIT - GAP_MARKER.len();
 
 #[derive(Deserialize)]
 pub(crate) struct SessionPath {
@@ -410,6 +411,7 @@ async fn read_file(docker: &Docker, id: &str, path: &str) -> Result<(String, boo
                     .ok_or(Failure::Unsupported)?
                     + 1;
                 let mut window = head[..head_end].to_vec();
+                window.extend_from_slice(GAP_MARKER);
                 window.extend_from_slice(&tail[tail_start..]);
                 return Ok((
                     String::from_utf8(window).map_err(|_| Failure::Unsupported)?,
@@ -1042,4 +1044,131 @@ mod tests {
         h[156] = b'2';
         assert_eq!(entry_size(&h, "x.json"), None);
     }
+}
+
+#[derive(Deserialize)]
+pub(crate) struct MemoryQuery {
+    selection: String,
+    agent: Agent,
+    engine: String,
+    profile: Option<String>,
+    action: String,
+    key: Option<String>,
+    revision: Option<String>,
+}
+
+// Resolve the selected session and verified profile again for every request.
+// File paths and revision expressions are never accepted from the browser.
+pub(crate) async fn memory(
+    State(app): State<Arc<App>>,
+    Path(id): Path<String>,
+    Query(query): Query<MemoryQuery>,
+) -> Result<Json<super::session_memory::MemoryResponse>, Failure> {
+    if !valid_id(&id)
+        || !matches!(query.agent, Agent::Codex | Agent::Claude)
+        || query.engine.is_empty()
+        || query.selection.len() != 16
+        || !query
+            .selection
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        || !matches!(query.action.as_str(), "list" | "content" | "history")
+    {
+        return Err(Failure::Unsupported);
+    }
+    let docker = connect(app.endpoint.as_deref().map_err(|e| *e)?)?;
+    tokio::time::timeout(Duration::from_secs(25), async {
+        let docker = docker.negotiate_version().await.map_err(failure)?;
+        super::verify_engine(&docker, Some(&query.engine)).await?;
+        let detail = docker
+            .inspect_container(
+                &id,
+                None::<bollard::query_parameters::InspectContainerOptions>,
+            )
+            .await
+            .map_err(failure)?;
+        if detail.id.as_deref() != Some(&id) {
+            return Err(Failure::Removed);
+        }
+        let state = detail.state.as_ref();
+        if state.and_then(|s| s.running) != Some(true) || state.and_then(|s| s.paused) == Some(true)
+        {
+            return Err(Failure::Unavailable);
+        }
+        let config = detail.config.as_ref();
+        let entry = config
+            .and_then(|c| c.entrypoint.as_ref())
+            .and_then(|e| e.first())
+            .and_then(|s| agent_name(s));
+        let processes = observed_agents(&docker, &id).await.unwrap_or_default();
+        if entry != Some(query.agent) && !processes.iter().any(|(agent, _)| *agent == query.agent) {
+            return Err(Failure::Unavailable);
+        }
+        let configured = config
+            .and_then(|c| c.user.as_deref())
+            .and_then(|s| s.split(':').next())
+            .filter(|s| !s.is_empty());
+        let mut users: Vec<String> = processes
+            .iter()
+            .filter(|(agent, _)| *agent == query.agent)
+            .filter_map(|(_, user)| user.clone())
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        if users.is_empty() {
+            if let Some(user) = configured {
+                users.push(user.to_owned());
+            }
+        }
+        let user = match query.profile.as_deref() {
+            Some(user) if users.iter().any(|u| u == user) => Some(user),
+            Some(_) => return Err(Failure::Unsupported),
+            None if users.len() > 1 => return Err(Failure::Unsupported),
+            None => users.first().map(String::as_str),
+        };
+        let profile = passport_settings::resolve_profile(
+            &docker,
+            &id,
+            query.agent,
+            user,
+            configured,
+            config.and_then(|c| c.env.as_ref()),
+        )
+        .await;
+        if !profile.verified {
+            return Err(Failure::Denied);
+        }
+        let started_ms = state
+            .and_then(|s| s.started_at.as_deref())
+            .and_then(|t| DateTime::parse_from_rfc3339(t).ok())
+            .and_then(|t| u64::try_from(t.timestamp_millis()).ok());
+        let config_home = profile.config_home.as_deref().ok_or(Failure::Unsupported)?;
+        let files = discover_files(&docker, &id, query.agent, started_ms, config_home).await?;
+        let mut selected = files
+            .iter()
+            .filter(|file| file_key(file) == query.selection);
+        let file = selected.next().ok_or(Failure::Removed)?;
+        if selected.next().is_some() {
+            return Err(Failure::Unsupported);
+        }
+        let session_id = filename_session_id(file).ok_or(Failure::Unsupported)?;
+        let (_, cwd) =
+            session_header(&docker, &id, &file.path, query.agent, Some(&session_id)).await?;
+        let cwd = cwd.ok_or(Failure::Unsupported)?;
+        super::session_memory::respond(
+            &docker,
+            &id,
+            query.agent,
+            &profile,
+            &cwd,
+            &file.path,
+            &query.action,
+            query.key.as_deref(),
+            query.revision.as_deref(),
+        )
+        .await
+        .map(Json)
+    })
+    .await
+    .map_err(|_| Failure::Unavailable)?
 }

@@ -8,10 +8,11 @@ import { outcome, searchable, toolEvent, toolNames } from './activity-filters'
 import type { Outcome } from './activity-filters'
 import { decisionOf, evidenceOf, formatDuration, idOf, isOperation, recordsOf, summarizeActivity, timings, turnsOf } from './session-activity-data'
 import type { ActivityEvent, Decision, Metric } from './session-activity-data'
-import { ActivitySummary } from './activity-summary'
+import { SessionInsights } from './session-insights'
+import type { InsightTarget, InsightSnapshot, InsightTab } from './session-insights'
 import './session-activity.css'
 
-type Filters = { query: string; type: ActivityType | 'all'; category: string[]; result: Outcome | 'all'; decision: Decision | 'all'; metric?: Metric; paired?: boolean; grantId?: string; actor?: string; method?: string; scope?: string; lifetime?: string; check?: string; execution?: string; tool: string; time: string; file: string }
+type Filters = { keys?: number[]; query: string; type: ActivityType | 'all'; category: string[]; result: Outcome | 'all'; decision: Decision | 'all'; metric?: Metric; paired?: boolean; grantId?: string; actor?: string; method?: string; scope?: string; lifetime?: string; check?: string; execution?: string; tool: string; time: string; file: string }
 const initial: Filters = { query: '', type: 'all', category: ['user', 'assistant', 'tools'], result: 'all', decision: 'all', tool: '', time: 'all', file: '' }
 const metrics: { key: Metric; label: string }[] = [
   { key: 'check', label: 'Permission checks' }, { key: 'response', label: 'User response' },
@@ -27,7 +28,7 @@ function action(e: ActivityEvent) {
 }
 function matches(e: ActivityEvent, f: Filters) {
   const c = category(e)
-  return f.category.includes(c) && (f.type === 'all' || activityType(e) === f.type)
+  return (!f.keys || f.keys.includes(e.key)) && f.category.includes(c) && (f.type === 'all' || activityType(e) === f.type)
     && (f.result === 'all' || (isOperation(e) && outcome(e) === f.result))
     && (f.decision === 'all' || (isOperation(e) && decisionOf(e) === f.decision))
     && (!f.actor || evidenceOf(e)?.actor === f.actor) && (!f.method || evidenceOf(e)?.method === f.method)
@@ -104,10 +105,26 @@ function Operation({ event: e, locate, related, initialTab, original, reused }: 
     </div>
   </div>
 }
-export function SessionActivity({ session, checkedAt, watching, onRefresh, onAquarium, onFiles, canLocate, reveal }: {
+export type InsightRequest = { id: number; events: ActivityEvent[]; target: InsightTarget }
+export function SessionActivity({ session, checkedAt, watching, onRefresh, onAquarium, onFiles, canLocate, reveal, onInsights, insightRequest: externalRequest }: {
   session: Session; checkedAt?: number; watching?: boolean; onRefresh?: () => void
+  onInsights?: () => void; insightRequest?: InsightRequest | null
   onAquarium?: (e: ActivityEvent) => void; onFiles?: (e: ActivityEvent) => void; canLocate?: (e: ActivityEvent) => boolean; reveal?: ActivityEvent | null
 }) {
+  const [localInsights, setLocalInsights] = useState<InsightSnapshot | null>(null)
+  const [localRoute, setLocalRoute] = useState<InsightSnapshot | null>(null)
+  const [localRequest, setLocalRequest] = useState<InsightRequest | null>(null)
+  const localId = useRef(0)
+  const insightRequest = externalRequest ?? localRequest
+  function openLocal() {
+    if (onInsights) { onInsights(); return }
+    setLocalInsights({ session, events: recordsOf(session), checkedAt, limited: session.limited, origin: 'Activity', tab: 'Approval & Timing' })
+  }
+  function localNavigate(target: InsightTarget, tab: InsightTab) {
+    if (!localInsights) return
+    setLocalRoute({ ...localInsights, tab }); setLocalInsights(null)
+    setLocalRequest({ id: ++localId.current, events: localInsights.events, target })
+  }
   const liveRecords = useMemo(() => recordsOf(session), [session])
   const [frozen, setFrozen] = useState<ActivityEvent[] | null>(null)
   const records = frozen ?? liveRecords
@@ -118,9 +135,9 @@ export function SessionActivity({ session, checkedAt, watching, onRefresh, onAqu
   const [limit, setLimit] = useState(40)
   const [closed, setClosed] = useState<Record<string, boolean>>({})
   const [expanded, setExpanded] = useState<Record<string, DetailTab>>({})
-  const [snapshot, setSnapshot] = useState<{ events: ActivityEvent[]; checkedAt?: number; limited: boolean } | null>(null)
   const [previous, setPrevious] = useState<{ filters: Filters; scroll: number; limit: number; closed: Record<string, boolean>; expanded: Record<string, DetailTab>; frozen: ActivityEvent[] | null } | null>(null)
-  const summaryButton = useRef<HTMLButtonElement>(null)
+  const insightPrevious = useRef<{ filters: Filters; scroll: number; limit: number; closed: Record<string, boolean>; expanded: Record<string, DetailTab>; frozen: ActivityEvent[] | null; previous: typeof previous } | null>(null)
+  const appliedInsight = useRef<number | null>(null)
   const list = useRef<HTMLDivElement>(null)
   const scrollTarget = useRef<number | null>(null)
   const focusEvent = useRef<string | null>(null)
@@ -134,19 +151,41 @@ export function SessionActivity({ session, checkedAt, watching, onRefresh, onAqu
   const scroll = () => window.scrollY
   function update(next: Partial<Filters>) { setFilters(old => ({ ...old, ...next })); setLimit(40) }
   function reset() { setFilters(initial); setLimit(40); setFrozen(null); setPrevious(null) }
-  function closeSummary() { setSnapshot(null); requestAnimationFrame(() => summaryButton.current?.focus({ preventScroll: true })) }
   function drill(next: Partial<Filters>) {
     setPrevious({ filters, scroll: scroll(), limit, closed, expanded, frozen })
-    setFrozen(snapshot?.events ?? frozen); setSnapshot(null); setFilters({ ...initial, ...next }); setLimit(40); setClosed({}); setExpanded({})
+    setFrozen(frozen); setFilters({ ...initial, ...next }); setLimit(40); setClosed({}); setExpanded({})
     requestAnimationFrame(() => list.current?.scrollIntoView({ block: 'start' }))
   }
   function inspectExact(e: ActivityEvent, tab: DetailTab = 'Details') {
     setPrevious({ filters, scroll: scroll(), limit, closed, expanded, frozen })
     const turn = turns.find(t => t.events.some(x => idOf(x) === idOf(e)))
-    setFrozen(snapshot?.events ?? frozen); setSnapshot(null); setFilters(initial); setLimit(records.length)
+    setFrozen(frozen); setFilters(initial); setLimit(records.length)
     setClosed(turn ? { [turn.id]: false } : {}); setExpanded({ [idOf(e)]: tab })
     focusEvent.current = idOf(e)
   }
+  useEffect(() => {
+    if (insightRequest && appliedInsight.current !== insightRequest.id) {
+      if (!insightPrevious.current) insightPrevious.current = { filters, scroll: scroll(), limit, closed, expanded, frozen, previous }
+      appliedInsight.current = insightRequest.id
+      const { events, target } = insightRequest
+      setFrozen(events); setPrevious(null); setLimit(events.length); setClosed({}); setExpanded({})
+      if (target.event) {
+        const id = idOf(target.event)
+        const turn = turnsOf(events).find(t => t.events.some(e => idOf(e) === id))
+        setFilters(initial); setClosed(turn ? { [turn.id]: false } : {}); setExpanded({ [id]: 'Details' })
+        focusEvent.current = id
+      } else {
+        if (target.keys) setClosed(Object.fromEntries(turnsOf(events).map(t => [t.id, false])))
+        setFilters({ ...initial, ...target.filter, ...(target.keys ? { keys: target.keys } : {}) })
+        requestAnimationFrame(() => list.current?.scrollIntoView({ block: 'start' }))
+      }
+    } else if (!insightRequest && insightPrevious.current) {
+      const old = insightPrevious.current
+      insightPrevious.current = null; appliedInsight.current = null
+      setFilters(old.filters); setLimit(old.limit); setClosed(old.closed); setExpanded(old.expanded)
+      setFrozen(old.frozen); setPrevious(old.previous); scrollTarget.current = old.scroll
+    }
+  }, [insightRequest])
   useEffect(() => {
     if (focusEvent.current) {
       const el = document.getElementById('sa-' + encodeURIComponent(focusEvent.current))
@@ -179,7 +218,7 @@ export function SessionActivity({ session, checkedAt, watching, onRefresh, onAqu
   }
   return <section className="session-card sa-page" aria-label="Conversation and tools">
     <header className="sa-heading"><div><span className="passport-eyebrow">Session records</span><h2>Conversation &amp; Tools</h2></div>
-      <div className="sa-links"><button ref={summaryButton} onClick={() => setSnapshot({ events: records, checkedAt, limited: session.limited })}>Approval &amp; Timing Summary</button>
+      <div className="sa-links"><button data-insights-entry="Activity" onClick={openLocal}>Session Insights</button>
         <span>{watching == null ? '' : watching ? 'Watching' : 'Paused'}{checkedAt != null && ' · ' + clock(checkedAt)}</span>
         {onRefresh && <button onClick={onRefresh}>Refresh</button>}</div></header>
     <div className="sa-chips" aria-label="Record types">
@@ -232,8 +271,10 @@ export function SessionActivity({ session, checkedAt, watching, onRefresh, onAqu
     </div>
     {previous && <div className="sa-links"><button onClick={restore}>Restore previous view</button>
       {filters.grantId && <button onClick={() => update({ grantId: undefined, decision: 'all' })}>Remove grant filter</button>}
+      {filters.keys && <button onClick={() => update({ keys: undefined })}>Remove usage scope</button>}
       {filters.metric && <button onClick={() => update({ metric: undefined, paired: undefined })}>Remove timing filter</button>}
       {filters.decision !== 'all' && <button onClick={() => update({ decision: 'all' })}>Remove decision filter</button>}</div>}
+    {localRoute && <button onClick={() => { setLocalInsights(localRoute); setLocalRoute(null); setLocalRequest(null) }}>Back to Session Insights</button>}
     <div ref={list} className="sa-turns">
       {groups.map((turn, index) => {
         const isClosed = closed[turn.id] ?? turn.id !== firstTurn
@@ -274,6 +315,6 @@ export function SessionActivity({ session, checkedAt, watching, onRefresh, onAqu
       {!groups.length && <div className="sa-note">No records match these filters. <button onClick={reset}>Clear filters</button></div>}
     </div>
     {matching.length > limit && <button className="sa-more" onClick={() => setLimit(limit + 40)}>Show older activity</button>}
-    {snapshot && <ActivitySummary snapshot={snapshot} close={closeSummary} drill={drill} inspect={inspectExact}/>}
+    {localInsights && <SessionInsights snapshot={localInsights} close={() => setLocalInsights(null)} navigate={localNavigate}/>}
   </section>
 }

@@ -1,3 +1,4 @@
+import { sumUsage } from './session-insights-data.ts'
 import './session-sources.css'
 import type { AgentEvent, Session } from './session.ts'
 import type { SettingSection } from './passport-data.ts'
@@ -21,6 +22,9 @@ function settingValue(section: SettingSection | undefined) {
 }
 function names(event: AgentEvent) { return event.codeMode ? [] : toolNames(event) }
 function tokenSummary(session: Session): Row {
+  const normalized = session.insights?.usage.length ? sumUsage(session.insights.usage) : undefined
+  if (normalized) return { label: 'Token usage', value: normalized.total != null ? number(normalized.total) + ' total' : 'Reported counters',
+    detail: 'Recorded usage in the retained session. Session Insights provides the available breakdowns.' }
   const t = session.observability?.tokens
   if (!t) return { label: 'Token usage', value: 'Not recorded', detail: 'No supported token counters were found in the retained records.' }
   return { label: 'Token usage', value: t.total != null ? number(t.total) + ' total' : 'Reported counters',
@@ -28,6 +32,15 @@ function tokenSummary(session: Session): Row {
       ' · ' + t.source + (t.partial || session.limited ? ' · Retained records may be partial' : '') }
 }
 export function TokenFacts({ session }: { session: Session }) {
+  if (session.insights?.usage.length) {
+    const t = sumUsage(session.insights.usage)
+    const fields: [string, number | undefined][] = [[session.provider === 'Claude Code' ? 'Uncached input' : 'Input', t.input],
+      ['Output', t.output], ['Cache read', t.cacheRead], ['Cache write', t.cacheWrite], ['Reported total', t.total]]
+    return <><dl className="session-facts">{fields.filter(([, n]) => n != null).map(([label, n]) =>
+      <div key={label}><dt>{label}</dt><dd>{number(n!)}</dd></div>)}</dl>
+      <p className="session-note">{session.provider === 'Codex CLI' ? 'Cached input is included in input.' : 'Cache reads and writes are separate from uncached input.'}
+        {session.insights.partial && ' Retained usage may be partial.'}</p></>
+  }
   const t = session.observability?.tokens
   if (!t) return <p className="session-note">No supported token counters were found in the retained records.</p>
   const fields: [string, number | undefined][] = [['Input', t.input], ['Output', t.output], ['Cached input', t.cachedInput],

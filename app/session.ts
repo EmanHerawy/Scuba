@@ -1,5 +1,9 @@
 import { readObservability } from './session-observability.ts'
 import type { SessionObservability } from './session-observability.ts'
+import { LoadCollector } from './session-memory-data.ts'
+import type { LoadEvidence } from './session-memory-data.ts'
+import { InsightsCollector } from './session-insights-data.ts'
+import type { SessionInsightsData } from './session-insights-data.ts'
 import { fileAccess } from './access.ts'
 import { codeFileHints, codeWebHints, fileTargets, recordedRoot, webCallTargets, webTargets } from './access-records.ts'
 import type { Destination, FileTarget } from './access-records.ts'
@@ -21,7 +25,7 @@ export type AgentEvent = {
   approvalEvidence?: ApprovalEvidence; parentKey?: number; access?: FileAccess[]; failed?: boolean; commandHint?: string; steps?: ToolStep[]; codeMode?: boolean; reportedByCode?: boolean
 }
 export type Session = {
-  id: string; provider: 'Codex CLI' | 'Claude Code'; started?: number; mode?: string; model: string; cwd: string; version: string
+  instructionLoads?: LoadEvidence[]; insights?: SessionInsightsData; id: string; provider: 'Codex CLI' | 'Claude Code'; started?: number; mode?: string; model: string; cwd: string; version: string
   approvalPolicy: string; approvalDetails?: string[]; sandbox: string; agentNetwork?: string; events: AgentEvent[]; timelineEvents?: AgentEvent[]; limited: boolean
   observability?: SessionObservability; settingsAt?: number
   summary?: { requests: number; results: number; errors: number; unknown: number; user: number; assistant: number; changes: number }
@@ -95,6 +99,8 @@ export function parseSession(text: string): Session {
     } catch { /* incomplete line */ }
   }
   const session: Session = { id: '', provider: 'Codex CLI', model: '', cwd: '', version: '', approvalPolicy: '', sandbox: '', events: [], limited: false }
+  const loads = new LoadCollector()
+  const insights = new InsightsCollector('codex')
   const calls = new Map<string, AgentEvent>()
   const messages = new Set<string>()
   const webCalls = new Map<string, AgentEvent>()
@@ -106,6 +112,7 @@ export function parseSession(text: string): Session {
     if (ordinal > 10000) { session.limited = true; break }
     let row: Record<string, unknown>
     try { row = record(JSON.parse(line)) } catch { session.limited = true; continue }
+    if (row.type === 'scuba_window_gap') { session.limited = true; insights.gap(); continue }
     const payload = record(row.payload)
     const at = timestamp(row.timestamp)
     if (row.type === 'session_meta' && session.id && typeof payload.id === 'string'
@@ -125,6 +132,8 @@ export function parseSession(text: string): Session {
       continue
     }
     if (!session.id || !Number.isFinite(at)) continue
+    insights.codex(ordinal, at, row.type, payload, session.id)
+    loads.codex(ordinal, at, row.type, payload)
     if (row.type === 'turn_context') {
       session.settingsAt = at
       session.model = safe(payload.model)
@@ -246,6 +255,9 @@ export function parseSession(text: string): Session {
     }
   }
   if (!session.id) throw new Error('The file has no supported Codex session identity.')
+  session.instructionLoads = loads.loads
+  session.insights = insights.finish()
+  if (session.limited) session.insights.partial = true
   summarize(session)
   session.events.sort((a, b) => b.at - a.at || b.key - a.key)
   session.timelineEvents = [
@@ -266,6 +278,9 @@ export function parseSession(text: string): Session {
 function parseClaude(text: string): Session {
   const session: Session = { id: '', provider: 'Claude Code', model: '', cwd: '', version: '',
     approvalPolicy: '', sandbox: '', events: [], limited: false }
+  const loads = new LoadCollector()
+  const pendingLoads: { id: string; evidence: LoadEvidence }[] = []
+  const insights = new InsightsCollector('claude')
   const calls = new Map<string, AgentEvent>()
   const seen = new Set<string>()
   const lineage = new Map<string, number>()
@@ -277,12 +292,26 @@ function parseClaude(text: string): Session {
     if (ordinal > 10000) { session.limited = true; break }
     let row: Record<string, unknown>
     try { row = record(JSON.parse(line)) } catch { session.limited = true; continue }
+    if (row.type === 'scuba_window_gap') { session.limited = true; insights.gap(); continue }
     const id = row.sessionId
     if (typeof id !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) continue
-    if (!session.id && (row.type === 'user' || row.type === 'assistant')) session.id = id
-    if (id !== session.id || row.isSidechain === true) continue
+    if (row.isSidechain === true) continue
     const at = timestamp(row.timestamp)
     if (!Number.isFinite(at)) continue
+    if (!session.id && row.type === 'attachment' && pendingLoads.length < 300) {
+      const pending = new LoadCollector()
+      pending.claude(ordinal, at, row)
+      for (const evidence of pending.loads.slice(0, 300 - pendingLoads.length)) pendingLoads.push({ id, evidence })
+      continue
+    }
+    if (!session.id && (row.type === 'user' || row.type === 'assistant')) {
+      session.id = id
+      loads.loads.push(...pendingLoads.filter(p => p.id === id).map(p => p.evidence))
+      pendingLoads.length = 0
+    }
+    if (id !== session.id) continue
+    insights.claude(ordinal, at, row)
+    loads.claude(ordinal, at, row)
     session.started = Math.min(session.started ?? at, at)
     session.version = safe(row.version) || session.version
     session.cwd = safe(row.cwd) || session.cwd
@@ -347,6 +376,9 @@ function parseClaude(text: string): Session {
     remember()
   }
   if (!session.id) throw new Error('The file has no supported Claude session identity.')
+  session.instructionLoads = loads.loads
+  session.insights = insights.finish()
+  if (session.limited) session.insights.partial = true
   summarize(session)
   session.events.sort((a, b) => b.at - a.at || b.key - a.key)
   session.timelineEvents = [

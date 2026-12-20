@@ -1,6 +1,7 @@
 mod observe;
 mod passport;
 mod passport_settings;
+mod session_memory;
 mod tanks;
 use axum::{
     Json, Router,
@@ -378,6 +379,7 @@ fn router(app: Arc<App>) -> Router {
         .route("/api/observe/{id}", get(observe::sample))
         .route("/api/passport/{id}/session", get(passport::session))
         .route("/api/passport/{id}/auto", get(passport::auto))
+        .route("/api/passport/{id}/memory", get(passport::memory))
         .layer(middleware::from_fn_with_state(app.clone(), boundary))
         .with_state(app)
 }

@@ -1,28 +1,17 @@
-import { useEffect, useMemo, useRef } from 'react'
-import { displayText, sensitiveInput } from './tool-record'
+import { useMemo } from 'react'
 import { decisionOf, formatDuration, responseSamples, summarizeActivity } from './session-activity-data'
 import type { ActivityEvent, Decision, Metric } from './session-activity-data'
 import './activity-summary.css'
 
-type Drill = { decision?: Decision; metric?: Metric; paired?: boolean }
+export type Drill = { decision?: Decision; metric?: Metric; paired?: boolean }
 const labelOf = (decision: Decision) => decision === 'Prior grant' ? 'Previous grant' : decision
 const sum = (values: number[]) => values.reduce((total, value) => total + value, 0)
 
-export function ActivitySummary({ snapshot, close, drill, inspect }: {
+export function ApprovalTiming({ snapshot, drill, inspect }: {
   snapshot: { events: ActivityEvent[]; checkedAt?: number; limited: boolean }
-  close: () => void; drill: (filter: Drill) => void; inspect: (e: ActivityEvent) => void
+  drill: (filter: Drill) => void; inspect: (e: ActivityEvent) => void
 }) {
-  const ref = useRef<HTMLDialogElement>(null)
   const summary = useMemo(() => summarizeActivity(snapshot.events), [snapshot])
-  useEffect(() => {
-    const dialog = ref.current
-    if (dialog && !dialog.open) dialog.showModal()
-    return () => { if (dialog?.open) dialog.close() }
-  }, [])
-  const prompt = snapshot.events.find(e => e.kind === 'User request')?.input
-  const cleanTitle = prompt && !sensitiveInput(prompt) ? displayText(prompt, 80).replace(/\s+/g, ' ').trim() : ''
-  const title = cleanTitle && !cleanTitle.includes('[Redacted line]') && !cleanTitle.includes('[redacted]')
-    ? cleanTitle : 'Session activity'
   const user = summary.operations.filter(e => decisionOf(e).startsWith('User · ')).length
   const denied = summary.decisions.get('Denied')?.length ?? 0
   const pending = summary.decisions.get('Pending')?.length ?? 0
@@ -42,13 +31,7 @@ export function ActivitySummary({ snapshot, close, drill, inspect }: {
     <button className={'as-time-label ' + key} onClick={() => drill({ metric: key, ...(paired ? { paired: true } : {}) })}>
       <i aria-hidden="true"/><span>{label}</span><strong>{formatDuration(ms)}</strong><b aria-hidden="true">›</b>
     </button>
-  return <dialog ref={ref} className="sa-approval-dialog" aria-labelledby="as-title"
-    onCancel={e => { e.preventDefault(); close() }} onClick={e => { if (e.target === e.currentTarget) close() }}>
-    <header className="as-header">
-      <div><h2 id="as-title">Approval &amp; Timing</h2><p dir="auto">{title}</p></div>
-      <button className="as-close" aria-label="Close approval and timing" onClick={close} autoFocus>✕</button>
-    </header>
-    <div className="as-body">
+  return <div className="sa-approval-content">
       <div className="as-totals">
         <span><strong>{summary.operations.length}</strong> Operations</span>
         {summary.hasApproval && <>
@@ -103,6 +86,5 @@ export function ActivitySummary({ snapshot, close, drill, inspect }: {
           {snapshot.checkedAt != null && ' · Checked ' + new Date(snapshot.checkedAt).toLocaleTimeString()}</p>
         <p className="as-muted">Times are summed across operations. Concurrent work can overlap.</p>
       </section>
-    </div>
-  </dialog>
+  </div>
 }
