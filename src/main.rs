@@ -1,6 +1,7 @@
 mod observe;
 mod passport;
 mod passport_settings;
+mod tanks;
 use axum::{
     Json, Router,
     extract::{Path, Request, State},
@@ -10,7 +11,7 @@ use axum::{
     routing::get,
 };
 use bollard::{Docker, errors::Error, query_parameters::ListContainersOptionsBuilder};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::{
     env,
     sync::Arc,
@@ -24,6 +25,7 @@ enum Failure {
     Unsupported,
     Unavailable,
     Removed,
+    EngineChanged,
 }
 
 impl IntoResponse for Failure {
@@ -33,6 +35,7 @@ impl IntoResponse for Failure {
             Self::Unsupported => StatusCode::BAD_REQUEST,
             Self::Unavailable => StatusCode::SERVICE_UNAVAILABLE,
             Self::Removed => StatusCode::NOT_FOUND,
+            Self::EngineChanged => StatusCode::CONFLICT,
         };
         (status, Json(self)).into_response()
     }
@@ -56,6 +59,7 @@ struct Container {
 
 #[derive(Serialize)]
 struct Inventory {
+    engine_id: Option<String>,
     observed_ms: u128,
     containers: Vec<Container>,
 }
@@ -138,13 +142,18 @@ fn connect(endpoint: &str) -> Result<Docker, Failure> {
 
 async fn inventory(State(app): State<Arc<App>>) -> Result<Json<Inventory>, Failure> {
     let docker = connect(app.endpoint.as_deref().map_err(|error| *error)?)?;
-    let containers = tokio::time::timeout(Duration::from_secs(8), async {
+    let (containers, engine_id) = tokio::time::timeout(Duration::from_secs(8), async {
         let docker = docker.negotiate_version().await?;
-        docker
+        let containers = docker
             .list_containers(Some(
                 ListContainersOptionsBuilder::default().all(true).build(),
             ))
+            .await?;
+        let engine_id = tokio::time::timeout(Duration::from_secs(2), engine_identity(&docker))
             .await
+            .ok()
+            .flatten();
+        Ok::<_, Error>((containers, engine_id))
     })
     .await
     .map_err(|_| Failure::Unavailable)?
@@ -175,12 +184,41 @@ async fn inventory(State(app): State<Arc<App>>) -> Result<Json<Inventory>, Failu
     }
     result.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.id.cmp(&b.id)));
     Ok(Json(Inventory {
+        engine_id,
         observed_ms: SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_millis(),
         containers: result,
     }))
+}
+
+async fn engine_identity(docker: &Docker) -> Option<String> {
+    docker.info().await.ok()?.id.filter(|id| {
+        !id.is_empty()
+            && id.len() <= 128
+            && id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b":_-".contains(&b))
+    })
+}
+
+#[derive(Default, Deserialize)]
+struct EngineQuery {
+    engine: Option<String>,
+}
+
+async fn verify_engine(docker: &Docker, expected: Option<&str>) -> Result<(), Failure> {
+    if let Some(expected) = expected {
+        let actual = tokio::time::timeout(Duration::from_secs(2), engine_identity(docker))
+            .await
+            .map_err(|_| Failure::Unavailable)?
+            .ok_or(Failure::Unavailable)?;
+        if actual != expected {
+            return Err(Failure::EngineChanged);
+        }
+    }
+    Ok(())
 }
 
 fn valid_id(id: &str) -> bool {
@@ -190,13 +228,18 @@ fn valid_id(id: &str) -> bool {
 async fn runtime(
     State(app): State<Arc<App>>,
     Path(id): Path<String>,
+    axum::extract::Query(query): axum::extract::Query<EngineQuery>,
 ) -> Result<Json<Runtime>, Failure> {
     if !valid_id(&id) {
         return Err(Failure::Removed);
     }
     let docker = connect(app.endpoint.as_deref().map_err(|error| *error)?)?;
+    let docker = tokio::time::timeout(Duration::from_secs(3), docker.negotiate_version())
+        .await
+        .map_err(|_| Failure::Unavailable)?
+        .map_err(failure)?;
+    verify_engine(&docker, query.engine.as_deref()).await?;
     let detail = tokio::time::timeout(Duration::from_secs(8), async {
-        let docker = docker.negotiate_version().await?;
         docker
             .inspect_container(
                 &id,
@@ -328,6 +371,10 @@ fn router(app: Arc<App>) -> Router {
         )
         .route("/api/inventory", get(inventory))
         .route("/api/runtime/{id}", get(runtime))
+        .route("/api/tanks/{id}/discovery", get(tanks::discover))
+        .route("/api/tanks/{id}/check", get(tanks::check))
+        .route("/api/tanks/{id}/details", get(tanks::details))
+        .route("/api/tanks/{id}/mount/{key}", get(tanks::mount_path))
         .route("/api/observe/{id}", get(observe::sample))
         .route("/api/passport/{id}/session", get(passport::session))
         .route("/api/passport/{id}/auto", get(passport::auto))

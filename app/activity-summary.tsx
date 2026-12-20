@@ -41,7 +41,7 @@ export function ActivitySummary({ snapshot, close, drill, inspect }: {
       <i aria-hidden="true"/><span>{label}</span><strong>{formatDuration(ms)}</strong>
     </button>
   return <dialog ref={ref} className="sa-approval-dialog" aria-labelledby="as-title"
-    onCancel={e => { e.preventDefault(); close() }}>
+    onCancel={e => { e.preventDefault(); close() }} onClick={e => { if (e.target === e.currentTarget) close() }}>
     <header className="as-header">
       <div><h2 id="as-title">Approval &amp; Timing</h2><p title={title}>{title}</p></div>
       <button className="as-close" aria-label="Close approval and timing" onClick={close} autoFocus>✕</button>

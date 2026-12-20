@@ -37,6 +37,8 @@ class DockerHandler(http.server.BaseHTTPRequestHandler):
             self.reply(403, {"message": "synthetic permission refusal"})
         elif path.endswith("/version"):
             self.reply(200, {"ApiVersion": "1.48"})
+        elif path.endswith("/info"):
+            self.reply(200, {"ID": "fixture-engine"})
         elif path.endswith("/containers/json") and "all=true" in self.path:
             waiting = self.server.waiting
             if waiting:
@@ -49,8 +51,12 @@ class DockerHandler(http.server.BaseHTTPRequestHandler):
                 self.reply(404, {"message": "removed"})
                 return
             snapshot = self.server.started
-            self.reply(200, {"Id": container_id, "State": {"StartedAt": snapshot},
-                             "Config": {"Env": ["SYNTHETIC_SECRET=hidden"]}})
+            state = next(row["State"] for row in self.server.rows if row["Id"] == container_id)
+            config = {"Env": ["SYNTHETIC_SECRET=hidden"]}
+            if state == "running":
+                config["Entrypoint"] = ["codex"]
+            self.reply(200, {"Id": container_id, "State": {"StartedAt": snapshot, "Status": state,
+                             "Running": state == "running"}, "Config": config})
         else:
             self.reply(400, {"message": "unexpected fixture request"})
 

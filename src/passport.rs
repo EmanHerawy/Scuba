@@ -143,7 +143,7 @@ fn valid_path(path: &str) -> bool {
         && !path.contains("/subagents/")
 }
 
-fn agent_name(name: &str) -> Option<Agent> {
+pub(crate) fn agent_name(name: &str) -> Option<Agent> {
     match name.rsplit('/').next()?.to_ascii_lowercase().as_str() {
         "codex" => Some(Agent::Codex),
         "claude" => Some(Agent::Claude),
@@ -152,7 +152,7 @@ fn agent_name(name: &str) -> Option<Agent> {
     }
 }
 
-fn image_agent(image: &str) -> Option<Agent> {
+pub(crate) fn image_agent(image: &str) -> Option<Agent> {
     let name = image.rsplit('/').next()?.split([':', '@']).next()?;
     match name {
         "fishbowl-codex" => Some(Agent::Codex),
@@ -695,6 +695,7 @@ pub(crate) async fn auto(
         } else {
             None
         };
+        let _image_hint = hint;
         let state = detail.state.as_ref();
         let started_at = state
             .and_then(|s| s.started_at.clone())

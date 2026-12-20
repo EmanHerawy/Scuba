@@ -7,6 +7,7 @@ import type { SessionGroupProps } from './session-groups'
 import { shortSessionId } from './session-groups'
 import { groupSessionFiles } from './session-index'
 import './passport.css'
+import './data-dialog.css'
 
 const unavailable = 'Unavailable'
 const date = (at?: number | null) => at == null || !Number.isFinite(at) ? unavailable : new Date(at).toLocaleString()
@@ -16,7 +17,7 @@ const relative = (at: number) => {
     : seconds < 86400 ? Math.floor(seconds / 3600) + 'h ago' : new Date(at).toLocaleDateString()
 }
 
-function Drawer({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+function PassportDialog({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const heading = useRef<HTMLHeadingElement>(null)
   useLayoutEffect(() => {
@@ -26,12 +27,13 @@ function Drawer({ title, onClose, children }: { title: string; onClose: () => vo
     heading.current?.focus()
     return () => { element?.close(); if (previous?.isConnected) previous.focus({ preventScroll: true }) }
   }, [])
-  useLayoutEffect(() => { heading.current?.focus() }, [title])
-  return <dialog className="passport-drawer" ref={dialog} aria-labelledby="passport-drawer-title"
+  useLayoutEffect(() => { dialog.current?.scrollTo(0, 0); heading.current?.focus() }, [title])
+  return <dialog className="passport-dialog data-dialog" ref={dialog} aria-labelledby="passport-dialog-title"
     onCancel={event => { event.preventDefault(); onClose() }}
     onClick={event => { if (event.target === event.currentTarget) onClose() }}>
-    <div className="passport-drawer-inner">
-      <div className="passport-drawer-heading"><h2 ref={heading} tabIndex={-1} id="passport-drawer-title">{title}</h2>
+    <div className="passport-dialog-inner">
+      <div className="passport-dialog-heading"><div><span className="passport-eyebrow">Agent Passport</span>
+        <h2 ref={heading} tabIndex={-1} id="passport-dialog-title">{title}</h2></div>
         <button onClick={onClose}>Close</button></div>
       {children}
     </div>
@@ -63,7 +65,7 @@ function SettingsDetails({ section, all, candidate, checkedAt, onOpen }: {
   if (!section) return <>
     <p>{harnessName(candidate?.agent)} · User settings · Across projects</p>
     <p className="passport-muted">Sources checked {date(checkedAt)}. Each source describes the selected user layer.</p>
-    <div className="passport-setting-rows">{all.map(row =>
+    <div className="passport-setting-rows passport-dialog-sources">{all.map(row =>
       <button key={row.key} onClick={() => onOpen(row.key)}>
         <span>{row.label}</span><strong>{sectionValue(row)}</strong><span aria-hidden="true">›</span>
       </button>)}</div>
@@ -71,10 +73,13 @@ function SettingsDetails({ section, all, candidate, checkedAt, onOpen }: {
   </>
   return <>
     <p>{harnessName(candidate?.agent)} · User settings · Across projects</p>
-    <div className="passport-source-box"><code>{section.source}</code><span>{section.field}</span>
-      <small>Checked {date(section.checked_at ?? checkedAt)}{section.status === 'stale' && ' · Last successful check'}</small></div>
+    <div className="passport-dialog-summary"><dl className="passport-source-box passport-dialog-facts">
+      <div><dt>Source</dt><dd><code>{section.source}</code></dd></div>
+      <div><dt>Field</dt><dd>{section.field}</dd></div>
+      <div><dt>Checked</dt><dd>{date(section.checked_at ?? checkedAt)}{section.status === 'stale' && ' · Last successful check'}</dd></div>
+    </dl><div className="passport-value-card"><span>{section.value ? 'Recorded value' : 'Source status'}</span>
+      <strong>{sectionValue(section)}</strong></div></div>
     {section.note && <p className="passport-muted">{section.note}</p>}
-    {section.value && <p className="passport-setting-value">{section.value}</p>}
     {section.items.length > 0 && <ul className="passport-detail-list">{section.items.map((item, index) =>
       <li key={index}><small>{item.kind}</small><strong><code>{item.name}</code></strong>
         {item.description && <span>{item.description}</span>}<span>{item.state}</span>
@@ -204,8 +209,8 @@ export function AgentPassport({ overview, passport, candidate, loading, error, r
             : passport.session_status === 'selection_required' ? 'Choose a user profile to continue.'
             : 'Session discovery failed. Retry to check the source.'}</p></section>
         : <SessionsTable {...sessionControls} onDive={onDive} started={passport?.started_at}/>}
-    {opened && <Drawer title={section ? section.label : 'Sources'} onClose={() => setOpened(undefined)}>
+    {opened && <PassportDialog title={section ? section.label : 'Sources'} onClose={() => setOpened(undefined)}>
       <SettingsDetails section={section} all={settings} candidate={candidate} checkedAt={checkedAt} onOpen={setOpened}/>
-    </Drawer>}
+    </PassportDialog>}
   </div>
 }

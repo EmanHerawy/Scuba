@@ -1,4 +1,6 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import type { Dispatch, SetStateAction } from 'react'
+import type { Agent, Sources } from './tank-data'
 import { MonitoringSettingsDialog } from './monitoring-settings'
 import type { ReactNode } from 'react'
 import { AgentActivity } from './agent'
@@ -16,7 +18,7 @@ import './dive.css'
 
 type Log = { stream: string; source_at: string | null; text: string; truncated: boolean }
 type Process = { pid: number; parent: number | null; name: string; state: string | null; started: string | null }
-type Seen = Process & { key: string; first: number; last: number; present: boolean }
+export type Seen = Process & { key: string; first: number; last: number; present: boolean }
 type Metrics = {
   source_at: string | null; cpu_percent: number | null; memory: number | null; memory_limit: number | null
   rx: number | null; tx: number | null; block_read: number | null; block_write: number | null; pids: number | null
@@ -36,7 +38,7 @@ type Reading = {
 }
 type ReadingSource = 'logs' | 'processes' | 'metrics'
 type SourceName = ReadingSource | 'metadata'
-type Event = {
+export type Event = {
   id: number; kind: 'Lifecycle' | 'Log' | 'Process'; source: SourceName
   container: string; runtime: string | null; observed: number; reported: string | null
   status: string; evidence: 'Reported' | 'Inferred'; detail: string; truncated?: boolean
@@ -153,7 +155,7 @@ function reconcile(old: Snapshot, id: string, data: Reading | undefined, problem
   return next
 }
 
-function Processes({ rows, currentSample }: { rows: Seen[]; currentSample: boolean }) {
+export function Processes({ rows, currentSample }: { rows: Seen[]; currentSample: boolean }) {
   const [query, search] = useState('')
   const [selected, choose] = useState<string>()
   const matches = rows.filter(row => (row.name + ' ' + row.pid).toLowerCase().includes(query.toLowerCase().trim()))
@@ -220,7 +222,7 @@ function InspectorEvidence({ event, process }: { event?: Event; process?: Seen }
   </>
 }
 
-function ActivityExplorer({ activity, logsOnly, visibility, overview, processes = [], gaps = [], active = true, removed = false, target }: {
+export function ActivityExplorer({ activity, logsOnly, visibility, overview, processes = [], gaps = [], active = true, removed = false, target }: {
   activity: Event[]; logsOnly: boolean; visibility: Snapshot['visibility']; active?: boolean
   overview?: Overview; processes?: Seen[]; gaps?: Gap[]; removed?: boolean; target: string
 }) {
@@ -399,17 +401,16 @@ function ActivityExplorer({ activity, logsOnly, visibility, overview, processes 
 export const diveViews = ['Overview', 'Aquarium', 'Sessions', 'Explore', 'Permissions', 'Network', 'Monitoring'] as const
 export type DiveView = typeof diveViews[number]
 
-export function Dive({ id, image, view, onViewChange, settingsRequest, removed, refresh, environment }: {
-  id: string; image: string; view: DiveView; onViewChange: (view: DiveView) => void
+export function Dive({ id, agent, engine, image, view, onViewChange, settingsRequest, removed, refresh, environment, live, setLive, enabled, enable }: {
+  id: string; agent: Agent; engine: string; image: string; view: DiveView; onViewChange: (view: DiveView) => void
   settingsRequest: number; removed: boolean; refresh?: number; environment: ReactNode
+  live: boolean; setLive: Dispatch<SetStateAction<boolean>>; enabled: Sources; enable: Dispatch<SetStateAction<Sources>>
 }) {
   const [snapshot, update] = useState(initial)
-  const [live, setLive] = useState(true)
   const [gone, setGone] = useState(false)
   const [busy, setBusy] = useState(false)
   const [manual, requestSample] = useState(0)
   const [interval, setIntervalSeconds] = useState(10)
-  const [enabled, enable] = useState({ logs: true, processes: true, metrics: true })
   const [explore, setExplore] = useState('Activity')
   const [monitor, setMonitor] = useState('Coverage')
   const [settingsOpen, setSettingsOpen] = useState(false)
@@ -453,7 +454,7 @@ export function Dive({ id, image, view, onViewChange, settingsRequest, removed, 
   }, [view])
   useEffect(() => {
     if (removed || gone) return
-    const request = id + '|' + profileChoice + '|' + (selection ?? '') + '|' + catalog
+    const request = id + '|' + agent + '|' + engine + '|' + profileChoice + '|' + (selection ?? '') + '|' + catalog
     const paused = !watching && !catalog
     if (paused && passportTag.current?.request === request) return
     if (passportTag.current?.request !== request || catalog) setPassportLoading(true)
@@ -462,7 +463,7 @@ export function Dive({ id, image, view, onViewChange, settingsRequest, removed, 
     async function load() {
       try {
         const tag = !catalog && passportTag.current?.request === request ? passportTag.current.tag : null
-        const response = await fetchPassport(id, controller.signal, tag, selection, undefined, undefined, profileChoice, catalog)
+        const response = await fetchPassport(id, controller.signal, tag, selection, agent, engine, profileChoice, catalog)
         if (controller.signal.aborted) return
         if (!response.data) {
           setPassportCheckedAt(Date.now())
@@ -526,7 +527,7 @@ export function Dive({ id, image, view, onViewChange, settingsRequest, removed, 
     }
     void load()
     return () => { controller.abort(); clearTimeout(timer) }
-  }, [id, removed, gone, refresh, aquariumOpen, watching, selection, catalog, profileChoice, passportRefresh])
+  }, [id, removed, gone, refresh, aquariumOpen, watching, selection, catalog, profileChoice, passportRefresh, agent, engine])
   const sessionFiles = passport?.session_files ?? []
   const activeKey = selection
   const session = loadedSession?.key === activeKey ? loadedSession.session : undefined

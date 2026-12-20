@@ -74,6 +74,7 @@ pub(crate) struct Sources {
     logs: Option<bool>,
     processes: Option<bool>,
     metrics: Option<bool>,
+    engine: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -87,7 +88,7 @@ pub(crate) struct Sample {
 
 #[derive(Serialize)]
 #[serde(tag = "status", content = "data", rename_all = "snake_case")]
-enum Source<T> {
+pub(crate) enum Source<T> {
     Available(T),
     Unavailable,
     Interrupted,
@@ -269,12 +270,13 @@ async fn logs(socket: &str, id: &str, overview: &Overview) -> Source<Logs> {
 }
 
 #[derive(Serialize)]
-struct Process {
+pub(crate) struct Process {
     pid: u32,
     parent: Option<u32>,
-    name: String,
+    pub(crate) name: String,
     state: Option<String>,
     started: Option<String>,
+    user: Option<String>,
 }
 
 fn parse_processes(titles: &[String], rows: Vec<Vec<String>>) -> Option<Vec<Process>> {
@@ -298,14 +300,22 @@ fn parse_processes(titles: &[String], rows: Vec<Vec<String>>) -> Option<Vec<Proc
                     .or_else(|| value(column("S")))
                     .map(|v| clipped(v, 16).into()),
                 started: value(column("STARTED")).map(|v| clipped(v, 40).into()),
+                user: value(column("USER"))
+                    .or_else(|| value(column("UID")))
+                    .filter(|v| {
+                        v.len() <= 64
+                            && v.bytes()
+                                .all(|b| b.is_ascii_alphanumeric() || b":_-".contains(&b))
+                    })
+                    .cloned(),
             })
         })
         .collect()
 }
 
-async fn processes(docker: &Docker, id: &str) -> Source<Vec<Process>> {
+pub(crate) async fn processes(docker: &Docker, id: &str) -> Source<Vec<Process>> {
     let options = TopOptionsBuilder::default()
-        .ps_args("-eo pid,ppid,stat,lstart,comm")
+        .ps_args("-eo pid,ppid,stat,lstart,user,comm")
         .build();
     match docker.top_processes(id, Some(options)).await {
         Ok(top) => parse_processes(
@@ -313,7 +323,19 @@ async fn processes(docker: &Docker, id: &str) -> Source<Vec<Process>> {
             top.processes.unwrap_or_default(),
         )
         .map_or(Source::Unavailable, Source::Available),
-        Err(_) => Source::Unavailable,
+        Err(_) => {
+            let fallback = TopOptionsBuilder::default()
+                .ps_args("-eo pid,ppid,stat,lstart,comm")
+                .build();
+            match docker.top_processes(id, Some(fallback)).await {
+                Ok(top) => parse_processes(
+                    &top.titles.unwrap_or_default(),
+                    top.processes.unwrap_or_default(),
+                )
+                .map_or(Source::Unavailable, Source::Available),
+                Err(_) => Source::Unavailable,
+            }
+        }
     }
 }
 
@@ -439,6 +461,7 @@ pub(crate) async fn sample(
         .await
         .map_err(|_| Failure::Unavailable)?
         .map_err(failure)?;
+    super::verify_engine(&docker, sources.engine.as_deref()).await?;
     let before = overview(&docker, &id).await?;
     let running = before.state.as_deref() == Some("running");
     let (mut logs, mut processes, mut metrics) = tokio::join!(
