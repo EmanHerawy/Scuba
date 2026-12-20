@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { SessionActivity } from './session-activity'
 import type { AgentEvent, Session } from './session'
 import { eventLabel, inScope, matchesFile, outcome, outcomeLabel, searchable, toolEvent, toolNames } from './activity-filters'
 import type { FileFilter, Outcome, Scope } from './activity-filters'
@@ -53,7 +54,7 @@ function RecordDetail({ event }: { event: AgentEvent }) {
   </div>
 }
 
-export function ActivityTimeline({ session, scope = 'all', variant = 'full' }: {
+function LegacyActivityTimeline({ session, scope = 'all', variant = 'full' }: {
   session: Session; scope?: Scope; variant?: 'full' | 'overview'
 }) {
   const compact = variant === 'overview'
@@ -214,4 +215,9 @@ export function ActivityTimeline({ session, scope = 'all', variant = 'full' }: {
     {!compact && matches.length > limit && <button className="timeline-more" type="button" onClick={() => setLimit(limit + 30)}>Show older records</button>}
     <p className="timeline-note">Session records describe requests and results. File changes and network connections require independent evidence.</p>
   </section>
+}
+
+export function ActivityTimeline(props: { session: Session; scope?: Scope; variant?: 'full' | 'overview' }) {
+  return (!props.variant || props.variant === 'full') && (!props.scope || props.scope === 'all')
+    ? <SessionActivity session={props.session}/> : <LegacyActivityTimeline {...props}/>
 }
