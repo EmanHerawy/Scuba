@@ -31,7 +31,7 @@ function target(path: string, operation: FileAccess['operation']): FileAccess {
   const name = path.split(/[\\/]/).at(-1) ?? ''
   return {
     operation, sensitive,
-    target: sensitive ? 'Sensitive file' : /^[\p{L}\p{N}._ -]{1,80}$/u.test(name) ? name : 'Workspace file',
+    target: sensitive ? 'Path hidden' : /^[\p{L}\p{N}._ -]{1,80}$/u.test(name) ? name : 'Workspace file',
     ...(reason ? { sensitivityReason: reason } : {}),
   }
 }

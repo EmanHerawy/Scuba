@@ -361,7 +361,7 @@ try {
   assert.equal(await evaluate('document.body.textContent.includes("Prompts automatically rejected")'), true)
   await evaluate('Array.from(document.querySelectorAll("summary")).find(s => s.textContent === "How sensitive files are identified").click()')
   assert.equal(await evaluate('document.body.textContent.includes("does not inspect file contents")'), true)
-  assert.equal(await evaluate('document.querySelector(".timeline")?.textContent.includes("Sensitive file")'), true)
+  assert.equal(await evaluate('document.querySelector(".timeline")?.textContent.includes("Path hidden")'), true)
   assert.equal(await evaluate('document.body.textContent.includes("sensitive-canary")'), false)
   assert.equal(await evaluate('document.querySelector("input[type=file]") === null'), true)
   assert.equal(await evaluate('document.querySelector(".passport-breadcrumb strong")?.textContent'), 'Overview')

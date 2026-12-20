@@ -1,5 +1,5 @@
 import type { AgentEvent, Session } from './session'
-import { activityType, isSensitiveRequest } from './activity-presentation.ts'
+import { activityType } from './activity-presentation.ts'
 import { outcome, toolEvent } from './activity-filters.ts'
 
 export type Decision = 'User · Once' | 'User · Session' | 'User · Persistent' | 'User · Other'
@@ -103,8 +103,7 @@ export function summarizeActivity(records: ActivityEvent[]) {
     types: records.reduce<Record<string, number>>((a, e) => {
       const t = activityType(e); a[t] = (a[t] ?? 0) + 1; return a
     }, {}),
-    errors: operations.filter(e => outcome(e) === 'error').length,
-    sensitive: operations.filter(isSensitiveRequest).length
+    errors: operations.filter(e => outcome(e) === 'error').length
   }
 }
 export function formatDuration(ms: number) {

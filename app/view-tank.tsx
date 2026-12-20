@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
-import { ActivityExplorer, Processes } from './dive'
-import type { Event, Seen } from './dive'
+import { Processes, TankLogs } from './tank-observation'
+import type { Seen } from './tank-observation'
 import { NetworkView } from './network-view'
 import { TankDialog } from './tank-dialog'
 import { age, agentNames, bytes, tankRead, withEngine } from './tank-data'
-import type { Agent, Container, Details, Discovery, Metrics, Sample, Sources } from './tank-data'
+import type { Agent, Container, Details, Discovery, Log, Metrics, Sample, Sources } from './tank-data'
 
 type Tab = 'Overview' | 'Storage' | 'Network' | 'Processes'
 type Status = 'Sampled' | 'Historical tail' | 'Unavailable' | 'Interrupted'
@@ -18,8 +18,8 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
   return <div className="view-tank-row"><dt>{label}</dt><dd>{children}</dd></div>
 }
 
-export function ViewTank({ container, engine, discovery, enabled, live, onClose, onDiscovery, onOpen }: {
-  container: Container; engine: string | null; discovery?: Discovery; enabled: Sources; live: boolean; onClose: () => void
+export function ViewTank({ container, engine, discovery, enabled, live, interval = 10, onClose, onDiscovery, onOpen }: {
+  container: Container; engine: string | null; discovery?: Discovery; enabled: Sources; live: boolean; interval?: number; onClose: () => void
   onDiscovery: (result: Discovery) => void; onOpen?: (agent: Agent) => void
 }) {
   const [tab, setTab] = useState<Tab>('Overview')
@@ -34,7 +34,7 @@ export function ViewTank({ container, engine, discovery, enabled, live, onClose,
   const [pathError, setPathError] = useState('')
   const [samples, setSamples] = useState<Point[]>([])
   const [rows, setRows] = useState<Seen[]>([])
-  const [events, setEvents] = useState<Event[]>([])
+  const [logs, setLogs] = useState<Log[]>([])
   const [sourceStatus, setSourceStatus] = useState<Partial<Record<keyof Sources, Status>>>({})
   const [success, setSuccess] = useState<Partial<Record<keyof Sources, number>>>({})
   const [sampleError, setSampleError] = useState('')
@@ -76,7 +76,7 @@ export function ViewTank({ container, engine, discovery, enabled, live, onClose,
         if (result.overview.state !== baseline.state || currentRun !== baseline.started_at)
           setRevision(n => n + 1)
         if (run.current && currentRun && run.current !== currentRun) {
-          setSamples([]); setRows([]); setEvents([]); setSuccess({}); setSourceStatus({})
+          setSamples([]); setRows([]); setLogs([]); setSuccess({}); setSourceStatus({})
         }
         run.current = currentRun
         setSampleError('')
@@ -102,22 +102,18 @@ export function ViewTank({ container, engine, discovery, enabled, live, onClose,
         }
         if (result.logs?.status === 'available') {
           const observed = result.observed_ms
-          setEvents(result.logs.data.records.map((record, index) => ({
-            id: index + 1, kind: 'Log', source: 'logs', container: id, runtime: currentRun,
-            observed, reported: record.source_at, status: record.stream, evidence: 'Reported',
-            detail: record.text, truncated: record.truncated, historical: true,
-          })))
+          setLogs(result.logs.data.records)
         }
       } catch (error) {
         if (!controller.signal.aborted) setSampleError(error instanceof Error ? error.message : 'Docker sample unavailable.')
       } finally {
         if (!controller.signal.aborted) oneShot.current = false
-        if (!controller.signal.aborted && live) timer = setTimeout(() => void sample(), 10000)
+        if (!controller.signal.aborted && live) timer = setTimeout(() => void sample(), interval * 1000)
       }
     }
     void sample()
     return () => { controller.abort(); clearTimeout(timer) }
-  }, [id, engine, details, enabled, live, tab, logsOpen, manual])
+  }, [id, engine, details, enabled, live, tab, logsOpen, manual, interval])
 
   async function checkProcesses() {
     if (checking || !enabled.processes) return
@@ -261,8 +257,7 @@ export function ViewTank({ container, engine, discovery, enabled, live, onClose,
         <button onClick={() => setLogsOpen(false)}>‹ Back to processes</button>
         <p className="view-tank-note">{status('logs')} · {sampleAge('logs')}</p>
         {!enabled.logs && <p>Log collection is disabled in monitoring settings.</p>}
-        <ActivityExplorer activity={events} logsOnly visibility={{ logs: { status: status('logs'), last: success.logs } }}
-          target={id} removed={state !== 'running'}/>
+        <TankLogs records={logs} status={status('logs')} checkedAt={success.logs}/>
       </section>}
       {sampleError && <p role="status" className="view-tank-warning">{sampleError} Previously sampled values may be historical.</p>}
     </div>

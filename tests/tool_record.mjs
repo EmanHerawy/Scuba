@@ -21,7 +21,7 @@ const result = toolOutput([header, {type:'input_text',text:JSON.stringify({exit_
 assert.equal(result.reportedExit, 1)
 assert.equal(result.text, 'not found')
 assert.equal(toolOutput([header, {type:'input_text',text:'weather result'}], web, true).text, 'weather result')
-assert.equal(toolOutput('private data', [directStep('exec_command',{cmd:'cat .env'})], false).text, '[Sensitive output hidden]')
+assert.equal(toolOutput('private data', [directStep('exec_command',{cmd:'cat .env'})], false).text, '[Output hidden]')
 assert.equal(directStep('exec_command',{cmd:'ls',justification:'check credentials'}).sensitive, false)
 assert.equal(directStep('exec_command',{cmd:'cat /workspace/.env > /dev/null'}).access[0].sensitive, true)
 assert.doesNotMatch(displayText('api_key=synthetic-canary\nhello'), /synthetic-canary/)

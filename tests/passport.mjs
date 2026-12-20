@@ -19,7 +19,7 @@ assert.equal(session.provider, 'Claude Code')
 assert.equal(session.mode, 'default')
 assert.equal(session.model, 'test-model')
 const read = session.events.find(event => event.title === 'Read')
-assert.deepEqual(read.access, [{ operation: 'Read', target: 'Sensitive file', sensitive: true, sensitivityReason: 'environment' }])
+assert.deepEqual(read.access, [{ operation: 'Read', target: 'Path hidden', sensitive: true, sensitivityReason: 'environment' }])
 assert.equal(read.input, '[content hidden]')
 assert.equal(read.result, '[content hidden]')
 assert.equal(JSON.stringify(session).includes('sensitive-canary'), false)
@@ -61,11 +61,11 @@ assert.deepEqual(fileAccess('exec', 'tools.exec_command({cmd:' + String.fromChar
 
 assert.deepEqual(parsed.summary, {
   requests: 1, results: 1, errors: 0, unknown: 1,
-  user: 0, assistant: 0, sensitive: 1, changes: 0
+  user: 0, assistant: 0, changes: 0
 })
 assert.deepEqual(session.summary, {
   requests: 2, results: 1, errors: 0, unknown: 1,
-  user: 0, assistant: 0, sensitive: 1, changes: 1
+  user: 0, assistant: 0, changes: 1
 })
 // The summary covers the parsed window even when the displayed list is capped.
 const many = parseSession([
@@ -77,7 +77,6 @@ const many = parseSession([
 ].map(row => JSON.stringify({ ...row, timestamp })).join('\n'))
 assert.equal(many.events.length, 300)
 assert.equal(many.summary.requests, 320)
-assert.equal(many.summary.sensitive, 320)
 assert.equal(many.limited, true)
 
 const command = parseSession([
@@ -91,4 +90,3 @@ assert.equal(command.events[0].commandHint, 'git status')
 assert.equal(command.events[0].exit, 2)
 assert.equal(command.summary.errors, 1)
 assert.equal(command.summary.unknown, 0)
-assert.equal(many.sensitiveEvents.length, 300)

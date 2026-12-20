@@ -18,7 +18,7 @@ for (const [name, args, type] of [
 ]) assert.equal(activityType(event(name, args)), type)
 const read = event('Read', {file_path:'/workspace/.env'})
 assert.equal(activityTitle(read), 'File read')
-assert.equal(activityPreview(read), 'Sensitive file')
+assert.equal(activityPreview(read), 'Path hidden')
 assert.equal(isSensitiveRequest(read), true)
 assert.equal(read.access[0].sensitivityReason, 'environment')
 for (const [path, reason] of [
@@ -29,7 +29,7 @@ for (const [path, reason] of [
 ]) {
   const access = event('Read', {file_path:path}).access[0]
   assert.equal(access.sensitivityReason, reason)
-  assert.equal(access.target, 'Sensitive file')
+  assert.equal(access.target, 'Path hidden')
 }
 assert.equal(event('Read', {file_path:'/workspace/environment.ts'}).access[0].sensitive, false)
 assert.equal(isSensitiveRequest(event('exec_command', {cmd:'echo API_KEY=example'})), false)

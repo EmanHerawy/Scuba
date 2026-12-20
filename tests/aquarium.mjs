@@ -32,7 +32,7 @@ const empty = aquariumGraph({ ...aquariumExample, events: [] })
 assert.equal(empty.nodes.length, 0)
 const sensitive = aquariumGraph({ ...aquariumExample, events: [{
   key: 1, at: 1, kind: 'Tool call', title: 'Read', input: 'private',
-  access: [{ operation: 'Read', target: 'Sensitive file', sensitive: true, sensitivityReason: 'environment' }]
+  access: [{ operation: 'Read', target: 'Path hidden', sensitive: true, sensitivityReason: 'environment' }]
 }] })
 assert.match(sensitive.nodes[0].summary, /Environment file name/)
 assert.match(sensitive.nodes[0].summary, /Contents were not inspected/)

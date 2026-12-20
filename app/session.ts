@@ -19,8 +19,8 @@ export type AgentEvent = {
 }
 export type Session = {
   id: string; provider: 'Codex CLI' | 'Claude Code'; started?: number; mode?: string; model: string; cwd: string; version: string
-  approvalPolicy: string; approvalDetails?: string[]; sandbox: string; agentNetwork?: string; events: AgentEvent[]; sensitiveEvents?: AgentEvent[]; timelineEvents?: AgentEvent[]; limited: boolean
-  summary?: { requests: number; results: number; errors: number; unknown: number; user: number; assistant: number; sensitive: number; changes: number }
+  approvalPolicy: string; approvalDetails?: string[]; sandbox: string; agentNetwork?: string; events: AgentEvent[]; timelineEvents?: AgentEvent[]; limited: boolean
+  summary?: { requests: number; results: number; errors: number; unknown: number; user: number; assistant: number; changes: number }
 }
 
 export const sessionFileLimit = 2 * 1024 * 1024
@@ -76,7 +76,6 @@ function summarize(session: Session) {
     unknown: requests.filter(event => event.failed === undefined && !event.execution).length,
     user: session.events.filter(event => event.kind === 'User request').length,
     assistant: session.events.filter(event => event.kind === 'Assistant response').length,
-    sensitive: requests.filter(event => event.access?.some(access => access.sensitive)).length,
     changes: requests.filter(event => event.access?.some(access => access.operation !== 'Read')).length,
   }
 }
@@ -228,7 +227,6 @@ export function parseSession(text: string): Session {
   if (!session.id) throw new Error('The file has no supported Codex session identity.')
   summarize(session)
   session.events.sort((a, b) => b.at - a.at || b.key - a.key)
-  session.sensitiveEvents = session.events.filter(event => event.access?.some(access => access.sensitive || access.operation !== 'Read')).slice(0, 300)
   session.timelineEvents = [
     ...session.events.filter(event => event.kind === 'User request').slice(0, 300),
     ...session.events.filter(event => event.kind === 'Assistant response').slice(0, 300),
@@ -328,7 +326,6 @@ function parseClaude(text: string): Session {
   if (!session.id) throw new Error('The file has no supported Claude session identity.')
   summarize(session)
   session.events.sort((a, b) => b.at - a.at || b.key - a.key)
-  session.sensitiveEvents = session.events.filter(event => event.access?.some(access => access.sensitive || access.operation !== 'Read')).slice(0, 300)
   session.timelineEvents = [
     ...session.events.filter(event => event.kind === 'User request').slice(0, 300),
     ...session.events.filter(event => event.kind === 'Assistant response').slice(0, 300),

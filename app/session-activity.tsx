@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Session } from './session'
 import { ActivityIcon } from './activity-icon'
 import { displayText } from './tool-record'
-import { activityPreview, activitySource, activityStatus, activityTitle, activityType, activityTypes, isSensitiveRequest } from './activity-presentation'
+import { activityPreview, activitySource, activityStatus, activityTitle, activityType, activityTypes } from './activity-presentation'
 import type { ActivityType } from './activity-presentation'
 import { outcome, searchable, toolEvent, toolNames } from './activity-filters'
 import type { Outcome } from './activity-filters'
@@ -11,8 +11,8 @@ import type { ActivityEvent, Decision, Metric } from './session-activity-data'
 import { ActivitySummary } from './activity-summary'
 import './session-activity.css'
 
-type Filters = { query: string; type: ActivityType | 'all'; category: string[]; result: Outcome | 'all'; sensitive: boolean; decision: Decision | 'all'; metric?: Metric; paired?: boolean; grantId?: string; actor?: string; method?: string; scope?: string; lifetime?: string; check?: string; execution?: string; tool: string; time: string; file: string }
-const initial: Filters = { query: '', type: 'all', category: ['user', 'assistant', 'tools'], result: 'all', sensitive: false, decision: 'all', tool: '', time: 'all', file: '' }
+type Filters = { query: string; type: ActivityType | 'all'; category: string[]; result: Outcome | 'all'; decision: Decision | 'all'; metric?: Metric; paired?: boolean; grantId?: string; actor?: string; method?: string; scope?: string; lifetime?: string; check?: string; execution?: string; tool: string; time: string; file: string }
+const initial: Filters = { query: '', type: 'all', category: ['user', 'assistant', 'tools'], result: 'all', decision: 'all', tool: '', time: 'all', file: '' }
 const metrics: { key: Metric; label: string }[] = [
   { key: 'check', label: 'Permission checks' }, { key: 'response', label: 'User response' },
   { key: 'execution', label: 'Execution' }, { key: 'total', label: 'Request to result' }
@@ -22,14 +22,14 @@ const preview = (s: string) => s.replace(/\s+/g, ' ').trim().slice(0, 160)
 const category = (e: ActivityEvent) => e.kind === 'User request' ? 'user' : e.kind === 'Assistant response' ? 'assistant' : 'tools'
 function action(e: ActivityEvent) {
   if (!toolEvent(e)) return e.kind === 'User request' ? 'You' : 'Assistant'
-  if (e.access?.length) return e.access[0].operation + ' ' + (e.access[0].sensitive ? 'Sensitive name match' : e.access[0].target)
+  if (e.access?.length) return e.access[0].operation + ' ' + (e.access[0].sensitive ? 'Path hidden by name rule' : e.access[0].target)
   return e.commandHint ? 'Shell · ' + e.commandHint : activityPreview(e) || activityTitle(e)
 }
 function matches(e: ActivityEvent, f: Filters) {
   const c = category(e)
   return f.category.includes(c) && (f.type === 'all' || activityType(e) === f.type)
     && (f.result === 'all' || (isOperation(e) && outcome(e) === f.result))
-    && (!f.sensitive || isSensitiveRequest(e)) && (f.decision === 'all' || (isOperation(e) && decisionOf(e) === f.decision))
+    && (f.decision === 'all' || (isOperation(e) && decisionOf(e) === f.decision))
     && (!f.actor || evidenceOf(e)?.actor === f.actor) && (!f.method || evidenceOf(e)?.method === f.method)
     && (!f.scope || evidenceOf(e)?.scope === f.scope) && (!f.lifetime || evidenceOf(e)?.lifetime === f.lifetime)
     && (!f.check || (timings(e).check != null && timings(e).check! > Number(f.check) * 1000))
@@ -75,14 +75,14 @@ function Operation({ event: e, locate, related, initialTab, original, reused }: 
         {extra.mcp && <p>MCP · {extra.mcp.server} · {extra.mcp.tool}
           {extra.mcp.durationMs != null && ' · Reported duration ' + formatDuration(extra.mcp.durationMs)}</p>}
         {e.codeMode && <p>Literal calls in submitted code may not have run.</p>}
-        {e.access?.length ? <p>Requested file operation · {e.access.map(a => a.sensitive ? 'Sensitive name match' : a.target).join(' · ')}</p> : null}
+        {e.access?.length ? <p>Requested file operation · {e.access.map(a => a.sensitive ? 'Path hidden by name rule' : a.target).join(' · ')}</p> : null}
         <div className="sa-times">{metrics.filter(m => times[m.key] != null).map(m => <span key={m.key}>{m.label} <strong>{formatDuration(times[m.key]!)}</strong></span>)}</div>
         <ol className="sa-evidence-list">{rows.map(([label, at], i) => <li key={i}><time>{new Date(at).toLocaleTimeString([], { hour12: false })}.{String(Math.floor(at % 1000)).padStart(3, '0')}</time> {label}</li>)}</ol>
         <div className="sa-links">{locate && <button onClick={locate}>Locate in Aquarium</button>}{related && <button onClick={related}>Related files</button>}</div>
       </>}
-      {tab === 'Input' && <><pre>{e.access?.some(a => a.sensitive) ? '[Sensitive request hidden]' : displayText(e.input) || 'Request content unavailable.'}</pre>
+      {tab === 'Input' && <><pre>{e.access?.some(a => a.sensitive) ? '[Request hidden]' : displayText(e.input) || 'Request content unavailable.'}</pre>
         {e.input.includes('[Truncated]') && <p>Request truncated in the source.</p>}</>}
-      {tab === 'Output' && <><pre>{e.access?.some(a => a.sensitive) ? '[Sensitive output hidden]' : e.result == null ? 'No matching result recorded.' : displayText(e.result)}</pre>
+      {tab === 'Output' && <><pre>{e.access?.some(a => a.sensitive) ? '[Output hidden]' : e.result == null ? 'No matching result recorded.' : displayText(e.result)}</pre>
         {e.result?.includes('[Truncated]') && <p>Output truncated in the source.</p>}
         {extra.search?.definitions != null && <p>{extra.search.definitions} returned tool definitions</p>}
         {extra.search?.names?.length ? <ul>{extra.search.names.map((name, i) => <li key={i}>{name}</li>)}</ul> : null}
@@ -188,7 +188,6 @@ export function SessionActivity({ session, checkedAt, watching, onRefresh, onAqu
     </div>
     <div className="sa-chips sa-attention">
       {summary.errors > 0 && <button aria-pressed={filters.result === 'error'} onClick={() => update({ result: filters.result === 'error' ? 'all' : 'error' })}>{summary.errors} errors</button>}
-      {summary.sensitive > 0 && <button aria-pressed={filters.sensitive} onClick={() => update({ sensitive: !filters.sensitive })}>{summary.sensitive} sensitive requests</button>}
       {evidence && (['Denied', 'Pending'] as const).map(d => {
         const n = summary.decisions.get(d)?.length ?? 0
         return n ? <button key={d} aria-pressed={filters.decision === d} onClick={() => update({ decision: filters.decision === d ? 'all' : d })}>{n} {d.toLowerCase()}</button> : null
@@ -208,7 +207,6 @@ export function SessionActivity({ session, checkedAt, watching, onRefresh, onAqu
       <label>Outcome<select value={filters.result} onChange={e => update({ result: e.target.value as Filters['result'] })}><option value="all">All</option>
         <option value="success">Success reported</option><option value="error">Error reported</option><option value="result">Result recorded</option><option value="missing">No result recorded</option></select></label>
       <label>File<input value={filters.file} onChange={e => update({ file: e.target.value })} placeholder="File name"/></label>
-      <label className="sa-check"><input type="checkbox" checked={filters.sensitive} onChange={e => update({ sensitive: e.target.checked })}/> Sensitive only</label>
       {evidence && (['actor', 'method', 'scope', 'lifetime'] as const).map(field => {
         const values = [...new Set(summary.operations.map(e => evidenceOf(e)?.[field]).filter((v): v is string => !!v))]
         return values.length ? <label key={field}>{field === 'scope' ? 'Applies to' : field[0].toUpperCase() + field.slice(1)}

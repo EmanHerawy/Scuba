@@ -1,0 +1,7 @@
+.process-tree, .process-tree ul { padding-inline-start: 16px; }
+.process-tree button { text-align: start; }
+.tank-log-filters { display: flex; flex-wrap: wrap; gap: 12px; margin-block: 12px; }
+.tank-log-filters label { display: grid; gap: 4px; min-width: 0; }
+.tank-log-lines { max-height: 48vh; overflow: auto; }
+.tank-log-lines details { padding: 6px 0; border-bottom: 1px solid #385568; }
+.tank-log-lines pre { white-space: pre-wrap; overflow-wrap: anywhere; }

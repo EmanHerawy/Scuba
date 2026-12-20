@@ -50,7 +50,7 @@ function makeTarget(raw: string, operation: FileOperation, evidence: FileEvidenc
   const full = absolute(raw.startsWith('/') ? raw : cwd ? cwd + '/' + raw : '')
   const root = recordedRoot(context.root)
   const masked = !!sensitivityReason(raw) || (!!full && !safePath(full)) || (!full && !safePath(raw))
-  if (masked) return { id: 'hidden:' + index, label: 'Sensitive file', scope: 'Location unknown', operation, evidence, masked: true }
+  if (masked) return { id: 'hidden:' + index, label: 'Path hidden', scope: 'Location unknown', operation, evidence, masked: true }
   const label = raw.split('/').filter(Boolean).at(-1) ?? ''
   if (!full || !label || label === '.' || label === '..') {
     return { id: 'unknown:' + index, label: /^[\p{L}\p{N}._ -]{1,80}$/u.test(label) ? label : 'File location unknown',

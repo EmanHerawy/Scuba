@@ -123,10 +123,10 @@ function step(name: string, raw: unknown, inferred: boolean): ToolStep {
   const command = ['exec_command', 'shell', 'shell_command', 'bash'].includes(name.toLowerCase())
     ? (typeof args.cmd === 'string' ? args.cmd : typeof args.command === 'string' ? args.command : undefined) : undefined
   const sensitive = sensitiveInput(command ?? raw) || access.some(item => item.sensitive)
-  const request = sensitive ? '[Sensitive request hidden]' : displayText(command ??
+  const request = sensitive ? '[Request hidden]' : displayText(command ??
     (typeof data === 'string' ? data : data == null ? '' : JSON.stringify(data, null, 2)))
   const searches = Array.isArray(args.search_query) ? args.search_query.map(item => object(item).q).filter((q): q is string => typeof q === 'string').join(' · ') : ''
-  const preview = sensitive ? '[Sensitive request hidden]' : displayText(command ?? (searches || request), 200)
+  const preview = sensitive ? '[Request hidden]' : displayText(command ?? (searches || request), 200)
   return { name, label: label(name, data), request, preview, inferred, sensitive, access: access.map(item => ({ ...item, ...(inferred ? { inferred: true } : {}) })) }
 }
 
@@ -191,5 +191,5 @@ export function toolOutput(raw: unknown, steps: ToolStep[], codeMode: boolean) {
       } catch { /* the printed output may be ordinary text */ }
     }
   }
-  return { text: hidden ? '[Sensitive output hidden]' : displayText(text) || '[Result recorded, text unavailable]', reportedExit }
+  return { text: hidden ? '[Output hidden]' : displayText(text) || '[Result recorded, text unavailable]', reportedExit }
 }
