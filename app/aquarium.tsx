@@ -1,6 +1,11 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties, KeyboardEvent, PointerEvent } from 'react'
 import type { Session } from './session'
+import type { SessionFile } from './passport-data'
+import { AquariumCommunications } from './aquarium-communications'
+import type { RelatedSessionLoader } from './aquarium-linked-sessions'
+import { useLinkedSessions } from './aquarium-linked-sessions'
+import { AquariumAgentFish } from './aquarium-agent-fish'
 import { shortSessionId } from './session-groups'
 import { ActivityIcon } from './activity-icon'
 import type { ActivityType } from './activity-presentation'
@@ -80,9 +85,10 @@ function LiveControl({ watching, onWatchingChange, checkedAt, sourceError, sourc
   </>
 }
 
-function AquariumCanvas({ session, example, closeExample, openExample, duringRun, selection, onSelect, onAll, visible, onSources, ...live }: {
+function AquariumCanvas({ session, example, closeExample, openExample, duringRun, selection, onSelect, onAll, visible, onSources, linked, refreshLinked, onOpenRelated, ...live }: {
   session: Session; example: boolean; closeExample: () => void; openExample: () => void; duringRun?: boolean | null
   selection: EventRef | null; onSelect: (ref: EventRef | null) => void; onAll: () => void; visible: boolean
+  linked: ReadonlyMap<string, Session>; refreshLinked: () => void; onOpenRelated?: (id: string) => void
 } & LiveProps) {
   const { watching, onWatchingChange, sourceError, sourceRemoved } = live
   const graph = useMemo(() => aquariumGraph(session), [session])
@@ -329,13 +335,21 @@ function AquariumCanvas({ session, example, closeExample, openExample, duringRun
     Math.max(a.x, b.x) >= bounds.left && Math.min(a.x, b.x) <= bounds.right &&
     Math.max(a.y, b.y) >= bounds.top && Math.min(a.y, b.y) <= bounds.bottom)
   const ticks = graph.ticks.filter(tick => tick.x >= bounds.left && tick.x <= bounds.right)
-  const worldStyle: CSSProperties = { width: graph.width, height: graph.height + rulerHeight, zoom }
+  const hasAgents = !!session.collaborationEvents?.some(event =>
+    event.collaboration?.receivers.some(receiver => receiver.id !== session.id.toLowerCase()))
+  const worldStyle: CSSProperties = { width: graph.width + (hasAgents ? 260 : 0), height: graph.height + rulerHeight, zoom }
   return <section className="aq-panel" aria-label="Session aquarium">
     <div className="aq-heading">
       <div><span className="aq-kicker">Session journey</span><h2>Aquarium</h2></div>
       <div className="aq-session" title={example ? undefined : session.id}>{example ? 'Example session'
         : session.provider + ' · ' + shortSessionId(session.id)}{session.limited && ' · Partial record'}</div>
       {example ? <button onClick={closeExample}>Exit example</button> : <button onClick={openExample}>Preview example</button>}
+      {!example && (session.collaborationEvents ?? session.timelineEvents ?? session.events).some(event =>
+        event.collaboration?.receivers.some(receiver => receiver.id !== session.id.toLowerCase())) &&
+        <button onClick={() => {
+          const section = document.getElementById('aq-agent-communications')
+          section?.scrollIntoView({ block: 'start' }); section?.focus({ preventScroll: true })
+        }}>Agent communications</button>}
     </div>
     {!example && <p className="aq-source-note" role="status">
       {sourceRemoved ? 'Showing the last collected profile session. The container is unavailable.'
@@ -402,6 +416,10 @@ function AquariumCanvas({ session, example, closeExample, openExample, duringRun
             <Creature type={node.type}/><span className="aq-node-label">{node.label}</span>
             {node.outcome && <span className={'aq-node-outcome ' + node.outcome.tone}>{node.outcome.label}</span>}
           </button>)}
+          {!example && <AquariumAgentFish session={session} linked={linked} graph={graph}
+            cursorAt={follow ? Infinity : active?.at} active={active} swimming={playing || (watching && follow)}
+            rulerHeight={rulerHeight} refresh={refreshLinked} onOpenRelated={onOpenRelated}
+            onInspect={() => setPlaying(false)}/>}
           {active && <>
             {!example && watching && follow && <span key={active.id + ':' + active.status} className="aq-ripple" aria-hidden="true"
               style={{ left: active.x, top: active.y + rulerHeight }} />}
@@ -436,12 +454,16 @@ function AquariumCanvas({ session, example, closeExample, openExample, duringRun
   </section>
 }
 
-export function AquariumView({ session: selectedSession, duringRun, selection, onSelect, onAll, visible, ...live }: {
+export function AquariumView({ session: selectedSession, duringRun, selection, onSelect, onAll, visible, files = [], loadRelatedSession, onOpenRelated, ...live }: {
   session?: Session; duringRun?: boolean | null; selection: EventRef | null
+  files?: SessionFile[]; loadRelatedSession?: RelatedSessionLoader
+  onOpenRelated?: (id: string) => void
   onSelect: (ref: EventRef | null) => void; onAll: () => void; visible: boolean
 } & LiveProps) {
   const [example, setExample] = useState(false)
   const [exampleSelection, setExampleSelection] = useState<EventRef | null>(null)
+  const { linked, loading, refresh } = useLinkedSessions(selectedSession, files,
+    live.sourceRemoved ? undefined : loadRelatedSession, visible && !example, live.watching)
   const session = example ? aquariumExample : selectedSession
   if (!session) return <section className="aq-panel" aria-label="Session aquarium">
     <div className="aq-heading"><div><span className="aq-kicker">Session journey</span><h2>Aquarium</h2></div></div>
@@ -451,8 +473,11 @@ export function AquariumView({ session: selectedSession, duringRun, selection, o
       <button onClick={() => setExample(true)}>Preview example trail</button>
     </div></div>
   </section>
-  return <AquariumCanvas key={session.id} session={session} example={example} closeExample={() => setExample(false)}
+  return <><AquariumCanvas key={'journey:' + session.id} session={session} example={example} closeExample={() => setExample(false)}
     openExample={() => { setExampleSelection(null); setExample(true) }}
     duringRun={duringRun} selection={example ? exampleSelection : selection}
-    onSelect={example ? setExampleSelection : onSelect} onAll={onAll} visible={visible} {...live} />
+    onSelect={example ? setExampleSelection : onSelect} onAll={onAll} visible={visible} linked={linked}
+    refreshLinked={refresh} onOpenRelated={onOpenRelated} {...live} />
+    {!example && <AquariumCommunications key={'communications:' + session.id} session={session} linked={linked}
+      loading={loading} canRefresh={!!loadRelatedSession && !live.sourceRemoved} refresh={refresh}/>}</>
 }

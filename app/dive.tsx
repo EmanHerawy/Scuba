@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { Dispatch, SetStateAction } from 'react'
 import { MonitoringSettingsDialog } from './monitoring-settings'
 import { AgentPassport } from './passport'
@@ -138,6 +138,17 @@ export function Dive({ id, agent, engine, view, onViewChange, onSessionChange, s
   const memoryProfile = selectedProfileKey(profileChoice, passport?.profile_options)
   const session = loadedSession?.key === activeKey ? loadedSession.session : undefined
   const activeFile = sessionFiles.find(file => file.key === activeKey)
+  const loadRelatedSession = useCallback(async (key: string, signal: AbortSignal): Promise<Session | undefined> => {
+    const { data } = await fetchPassport(id, signal, null, key, agent, engine, profileChoice)
+    if (!data?.session_text || data.session_key !== key) return
+    const expected = data.session_files.find(file => file.key === key)?.session_id
+    if (!expected) return
+    const parsed = parseSession(data.session_text)
+    const provider = agent === 'codex' ? 'Codex CLI' : agent === 'claude' ? 'Claude Code' : undefined
+    if (parsed.provider !== provider || parsed.id.toLowerCase() !== expected.toLowerCase()) return
+    parsed.limited ||= data.session_limited
+    return parsed
+  }, [id, agent, engine, profileChoice])
   function selectSession(key: string | null) {
     pinnedFiles.current = new Set(sessionFiles.map(file => file.session_id ?? file.key))
     pinnedRun.current = passport?.started_at ?? null
@@ -176,7 +187,7 @@ export function Dive({ id, agent, engine, view, onViewChange, onSessionChange, s
     {view === 'Session' && selection && pinnedRun.current && passport?.started_at && pinnedRun.current !== passport.started_at &&
       <p className="passport-warning" role="status">The container restarted. The selected session may predate this run.</p>}
     {view === 'Session' && selection && <SessionPage session={session} files={sessionFiles} selection={selection} activeKey={activeKey}
-      onSelect={selectSession} tab={sessionTab} onTab={setSessionTab} loading={passportLoading} error={passportError}
+      onSelect={selectSession} loadRelatedSession={loadRelatedSession} tab={sessionTab} onTab={setSessionTab} loading={passportLoading} error={passportError}
       checkedAt={passportCheckedAt} removed={removed} duringRun={activeFile?.during_run}
       settings={passport?.settings} settingsCheckedAt={settingsCheckedAt}
       profileHome={passport?.profile?.verified ? passport.profile.config_home ?? undefined : undefined}

@@ -225,6 +225,8 @@ try {
         const catalog = query.get('catalog') === 'true'
         const files = [{ key: 'fixture-file', session_id: '00000000-0000-0000-0000-000000000001',
           modified_ms: window.fixtureSessionStart, during_run: true }]
+        if (window.fixtureCollab) files.push({ key: 'child-file', session_id: '00000000-0000-0000-0000-000000000004',
+          modified_ms: window.fixtureSessionStart, during_run: true })
         if (window.passportMulti) files.push({ key: 'older-file', session_id: '00000000-0000-0000-0000-000000000002',
           modified_ms: window.fixtureSessionStart - 1000, during_run: false })
         if (window.passportNewest) files.unshift({ key: 'new-file', session_id: '00000000-0000-0000-0000-000000000003',
@@ -265,7 +267,19 @@ try {
           type: 'event_msg', timestamp: new Date(window.fixtureSessionStart + version * 1000).toISOString(),
           payload: { type: 'agent_message', message: 'Live update ' + version }
         })
-        const activeRows = activeFile?.key === 'fixture-file' ? rows : activeFile ? [
+        if (window.fixtureCollab) rows.push({ type: 'event_msg', payload: { type: 'item_completed',
+          item: { type: 'CollabAgentToolCall', id: 'spawn-child', tool: 'spawn_agent', status: 'completed',
+            sender_thread_id: files.find(f => f.key === 'fixture-file').session_id,
+            receiver_thread_ids: ['00000000-0000-0000-0000-000000000004'],
+            agents_states: { '00000000-0000-0000-0000-000000000004': 'running' }, prompt: 'Review changes' } } })
+        const activeRows = activeFile?.key === 'fixture-file' ? rows : activeFile?.key === 'child-file' ? [
+          { type: 'session_meta', payload: { id: activeFile.session_id, cli_version: 'test', timestamp,
+            parent_thread_id: '00000000-0000-0000-0000-000000000001' } },
+          { type: 'event_msg', payload: { type: 'item_completed', item: {
+            type: 'CollabAgentToolCall', id: 'reply-parent', tool: 'send_input', status: 'completed',
+            sender_thread_id: activeFile.session_id, receiver_thread_ids: ['00000000-0000-0000-0000-000000000001'],
+            agents_states: {}, prompt: 'Review complete' } } }
+        ] : activeFile ? [
           { type: 'session_meta', payload: { id: activeFile.session_id, cli_version: 'test', timestamp } },
           { type: 'turn_context', payload: { model: 'selected-model', approval_policy: 'on-request', sandbox_policy: { type: 'read-only' } } },
           { type: 'event_msg', payload: { type: 'agent_message', message: activeFile.key === 'older-file' ? 'Older session only' : 'Newest session only' } }
@@ -343,6 +357,21 @@ try {
   assert.equal(await evaluate('document.querySelector(".aq-fish").src.includes("tank-fish")'), true)
   assert.equal(await evaluate('!!document.querySelector(".aq-ruler .aq-tick") && !!document.querySelector(".aq-edge.order") && !!document.querySelector(".aq-edge.branch")'), true)
   assert.equal(await evaluate('getComputedStyle(document.querySelector(".aq-window")).backgroundImage.includes("aquarium-scene")'), true)
+  await evaluate('window.fixtureCollab = true; document.querySelector(".passport-refresh").click()')
+  await waitFor(() => evaluate('!!document.querySelector(".aq-communications") && document.querySelectorAll(".aq-comm-row").length >= 2'))
+  assert.equal(await evaluate('document.querySelector(".aq-comm-lanes").textContent.includes("Subagent 1")'), true)
+  await waitFor(() => evaluate('!!document.querySelector(".aq-agent-fish")'))
+  await evaluate('document.querySelector(".aq-agent-fish").click()')
+  await waitFor(() => evaluate('!!document.querySelector(".aq-agent-session-modal[open]")'))
+  assert.equal(await evaluate('document.querySelector(".aq-agent-session-modal").textContent.includes("00000000-0000-0000-0000-000000000004")'), true)
+  assert.equal(await evaluate('!!document.querySelector(".aq-agent-session-modal .sa-page")'), true)
+  await key('Escape')
+  await waitFor(() => evaluate('!document.querySelector(".aq-agent-session-modal[open]")'))
+  await evaluate('Array.from(document.querySelectorAll(".aq-comm-record")).find(b => b.textContent === "send input").click()')
+  assert.equal(await evaluate('document.querySelector(".aq-comm-detail").textContent.includes("Review complete")'), true)
+  await click('Show agent activity')
+  await evaluate('window.fixtureCollab = false; document.querySelector(".passport-refresh").click()')
+  await waitFor(() => evaluate('!document.querySelector(".aq-communications")'))
   await evaluate('Array.from(document.querySelectorAll(".session-page-tabs button")).find(b => b.textContent === "Overview").click()')
   await waitFor(() => evaluate('!!document.querySelector(".session-link-row")'))
   await evaluate('Array.from(document.querySelectorAll(".session-link-row")).find(b => b.textContent.includes("Recorded settings")).focus(); Array.from(document.querySelectorAll(".session-link-row")).find(b => b.textContent.includes("Recorded settings")).click()')

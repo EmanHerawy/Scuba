@@ -1,0 +1,20 @@
+.aq-communications { margin: 1.25rem 0; padding: 1.2rem; border: 1px solid #36535e; border-radius: 14px; background: #142e38; color: #e5f0f0; }
+.aq-communications header, .aq-comm-actions { display: flex; align-items: center; justify-content: space-between; gap: .65rem; flex-wrap: wrap; }
+.aq-communications h2 { margin: .15rem 0; }
+.aq-communications > p, .aq-comm-note { color: #b2c9d0; font-size: .9rem; }
+.aq-comm-scroll { overflow: auto; max-height: 440px; border: 1px solid #36535e; border-radius: 9px; }
+.aq-comm-head, .aq-comm-row { display: flex; align-items: center; }
+.aq-comm-head { position: sticky; top: 0; z-index: 1; background: #17343f; border-bottom: 1px solid #36535e; }
+.aq-comm-head > span, .aq-comm-row > time { flex: 0 0 90px; padding-left: .65rem; font-size: .76rem; color: #b2c9d0; }
+.aq-comm-lanes { display: flex; }
+.aq-comm-lanes > div { width: 180px; flex: 0 0 180px; padding: .65rem; border-left: 1px solid #36535e; box-sizing: border-box; }
+.aq-comm-lanes small { display: block; color: #b2c9d0; font-size: .72rem; }
+.aq-comm-row { min-height: 36px; border-bottom: 1px solid #29434e; }
+.aq-comm-track { flex: none; padding: 0 !important; border: 0 !important; border-radius: 0 !important; background: transparent !important; line-height: 0; }
+.aq-comm-guide { stroke: #34545e; stroke-width: 1; }
+.aq-comm-arrow { stroke: #6be2c5; stroke-width: 2; }
+.aq-comm-arrow-tip, .aq-comm-dot { fill: #6be2c5; }
+.aq-comm-record { margin: 0 .4rem; font-size: .78rem !important; white-space: nowrap; }
+.aq-comm-record[aria-pressed=true] { outline: 2px solid #6be2c5; }
+.aq-comm-detail { margin-top: .8rem; padding: .8rem; border: 1px solid #36535e; border-radius: 9px; }
+.aq-comm-detail pre { white-space: pre-wrap; overflow-wrap: anywhere; }

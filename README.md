@@ -52,6 +52,10 @@ Scuba supports Codex CLI and Claude Code session records in supported container 
 
 In Aquarium, the fish represents the session. Shells mark commands, oysters mark file requests, octopuses mark MCP requests and jellyfish mark model interactions.
 
+When Codex collaboration records are available, select **Agent communications** to view agents in separate columns. Arrows show recorded sender and receiver relationships. Select an operation to inspect its recorded message and result, or choose **Show agent activity** to include each available session’s activity. Linked sessions are limited to 12 sources and three levels.
+
+Small fish in the Aquarium scene represent recorded subagents. A light pulse marks a recorded request or returned result. Select a fish to inspect its session activity or open the full session when available.
+
 The **Inspector** shows the selected event’s overview, input, output, access and evidence.
 
 ![Inspector showing a command and its recorded outcome](docs/images/inspector.png)

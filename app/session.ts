@@ -45,6 +45,7 @@ export type Session = {
   observability?: SessionObservability
   parentThreadId?: string; skillActivations?: SkillActivation[]
   childStates?: ChildState[]; collaborationLaunches?: number
+  collaborationEvents?: AgentEvent[]
   approvalCaptures?: ApprovalCapture[]; unlinkedApprovals?: ApprovalCapture[]
   approvalCaptureStatus?: 'complete' | 'partial' | 'not_recorded' | 'unavailable' | null
   firstEventAt?: number; lastEventAt?: number; settingsAt?: number
@@ -281,7 +282,7 @@ export function parseSession(text: string): Session {
           const p = previous.get(r.id)
           previous.set(r.id, p ? mergeChildState(p, r, collaboration.tool) : r)
         }
-        prior.collaboration = { ...collaboration, receivers: [...previous.values()] }
+        prior.collaboration = { ...collaboration, message: collaboration.message ?? prior.collaboration.message, receivers: [...previous.values()] }
         collaborationTimes.set(item.id, at); prior.completedAt = at
       } else if (!prior) {
         const event: AgentEvent = { key: ordinal, at, completedAt: at, sourceId: 'codex-collab:' + item.id,
@@ -362,6 +363,7 @@ export function parseSession(text: string): Session {
   // Preserve relationships from the parsed window even when activity rows are capped.
   session.childStates = collaborationChildren(session.events)
   session.collaborationLaunches = session.events.filter(e => e.collaboration?.tool === 'spawn_agent').length
+  session.collaborationEvents = session.events.filter(e => e.collaboration).sort((a, b) => b.at - a.at || b.key - a.key).slice(0, 300)
   if (session.limited) session.insights.partial = true
   summarize(session)
   session.events.sort((a, b) => b.at - a.at || b.key - a.key)

@@ -1,12 +1,12 @@
 import { safeMemoryPath } from './session-memory-data.ts'
-import { displayText } from './tool-record.ts'
+import { displayText, sensitiveInput } from './tool-record.ts'
 
 const obj = (v: unknown): Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : {}
 export const threadId = (v: unknown): string | undefined => typeof v === 'string' &&
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v) ? v.toLowerCase() : undefined
 export type SkillActivation = { name: string; path: string; at: number; source: 'Codex selected skill instructions' }
 export type Collaboration = {
-  tool: string; status: string; sender: string
+  tool: string; status: string; sender: string; message?: string
   receivers: { id: string; status: string; result?: string }[]
 }
 export type ChildState = Collaboration['receivers'][number]
@@ -73,5 +73,7 @@ export function collaborationItem(item: Record<string, unknown>, session: string
     return [{ id, status: known, ...(known === 'completed' && typeof value.completed === 'string'
       ? { result: displayText(value.completed, 4000) } : {}) }]
   })
-  return { tool: item.tool, status: String(item.status), sender, receivers }
+  const message = typeof item.prompt === 'string' && !sensitiveInput(item.prompt)
+    ? displayText(item.prompt, 2000) : undefined
+  return { tool: item.tool, status: String(item.status), sender, receivers, ...(message ? { message } : {}) }
 }

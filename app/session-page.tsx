@@ -6,6 +6,7 @@ import { SessionSources, TokenFacts } from './session-sources.tsx'
 import { groupSessionFiles } from './session-index'
 import { sessionName, shortSessionId } from './session-groups'
 import { AquariumView } from './aquarium'
+import type { RelatedSessionLoader } from './aquarium-linked-sessions'
 import { recordRef, resolveEvent } from './aquarium-selection'
 import type { EventRef as AquariumRef } from './aquarium-selection'
 import { RecordDetail } from './record-detail'
@@ -87,7 +88,7 @@ function SessionPicker({ files, activeKey, selection, onSelect }: {
 
 export function SessionPage(props: {
   session?: Session; files: SessionFile[]; selection: string | null; activeKey: string | null
-  onSelect: (key: string) => void; tab: SessionTab; onTab: (tab: SessionTab) => void
+  onSelect: (key: string) => void; loadRelatedSession?: RelatedSessionLoader; tab: SessionTab; onTab: (tab: SessionTab) => void
   loading: boolean; error: string; checkedAt?: number; removed: boolean; duringRun?: boolean
   settings?: SettingSection[]; settingsCheckedAt?: number; profileHome?: string
   watching: boolean; onWatchingChange: (value: boolean) => void; onRefresh: () => void
@@ -106,9 +107,9 @@ export function SessionPage(props: {
   </div>
 }
 
-function SessionContent({ session, tab, onTab, checkedAt, error, removed, duringRun, settings: userSettings, settingsCheckedAt, watching, onWatchingChange, onRefresh, initialSelection, memorySource, files, onSelect, profileHome }: {
+function SessionContent({ session, tab, onTab, checkedAt, error, removed, duringRun, settings: userSettings, settingsCheckedAt, watching, onWatchingChange, onRefresh, initialSelection, memorySource, files, onSelect, profileHome, loadRelatedSession }: {
   session: Session; tab: SessionTab; onTab: (tab: SessionTab) => void; checkedAt?: number
-  files: SessionFile[]; onSelect: (key: string) => void
+  files: SessionFile[]; onSelect: (key: string) => void; loadRelatedSession?: RelatedSessionLoader
   error: string; removed: boolean; duringRun?: boolean; watching: boolean
   settings?: SettingSection[]; settingsCheckedAt?: number; profileHome?: string
   onWatchingChange: (value: boolean) => void; onRefresh: () => void
@@ -409,6 +410,12 @@ function SessionContent({ session, tab, onTab, checkedAt, error, removed, during
     </section>
     {(tab === 'Aquarium' || aquariumVisited) && <div hidden={tab !== 'Aquarium'}>
       <AquariumView session={session} duringRun={duringRun} sourceError={error}
+        files={files} loadRelatedSession={loadRelatedSession}
+        onOpenRelated={id => {
+          const file = files.filter(f => f.session_id?.toLowerCase() === id.toLowerCase())
+            .sort((a, b) => b.modified_ms - a.modified_ms)[0]
+          if (file) { onTab('Activity'); onSelect(file.key) }
+        }}
         sourceRemoved={removed} watching={watching} onWatchingChange={onWatchingChange} checkedAt={checkedAt}
         visible={tab === 'Aquarium'} selection={aquariumSelection} onSelect={selectAquarium}
         onAll={() => { setFromAquarium(true); changeTab('Activity') }} onSources={() => openPanel({ kind: 'sources' })}/>
