@@ -15,7 +15,7 @@ export type FileTarget = {
 }
 export type Destination = {
   host?: string; path?: string; query?: string; reference?: string
-  action: 'Fetch' | 'Open' | 'Find' | 'Search' | 'Image search'; inferred?: boolean
+  action: 'Fetch' | 'Open' | 'Find' | 'Search' | 'Image search' | 'Search result'; inferred?: boolean
 }
 export type PathContext = { cwd?: string; root?: string }
 const obj = (v: unknown): Record<string, unknown> =>
@@ -122,7 +122,7 @@ export function reportedFileTargets(changes: unknown, context: PathContext, even
   })
 }
 
-function safeEndpoint(raw: unknown, action: 'Fetch' | 'Open' | 'Find'): Destination | undefined {
+function safeEndpoint(raw: unknown, action: 'Fetch' | 'Open' | 'Find' | 'Search result'): Destination | undefined {
   if (typeof raw !== 'string' || raw.length > 4096) return undefined
   let url: URL
   try { url = new URL(raw) } catch { return undefined }
@@ -184,13 +184,29 @@ export function webTargets(name: string, raw: unknown): Destination[] {
 // Native web-search records can describe a search or a page action.
 export function webCallTargets(raw: unknown): Destination[] {
   const action = obj(raw)
+  const kind = typeof action.type === 'string' ? action.type.toLowerCase().replace(/[_-]/g, '') : ''
+  if (kind === 'openpage' || kind === 'findinpage') {
+    const target = safeEndpoint(action.url, kind === 'openpage' ? 'Open' : 'Find')
+    return target ? [target] : []
+  }
   const searches = Array.isArray(action.queries) ? action.queries : []
   return webTargets('web__run', {
     search_query: searches,
-    query: action.query,
-    open: action.type === 'open_page' ? [{ ref_id: action.url }] : [],
-    find: action.type === 'find_in_page' ? [{ ref_id: action.url }] : []
+    query: !kind || kind === 'search' ? action.query : undefined
   })
+}
+
+// Search results identify returned pages, without establishing that a page was opened.
+export function webResultTargets(raw: unknown): Destination[] {
+  if (!Array.isArray(raw)) return []
+  const targets = new Map<string, Destination>()
+  for (const result of raw.slice(0, 20)) {
+    const item = obj(result)
+    if (item.type !== 'text_result') continue
+    const target = safeEndpoint(item.url, 'Search result')
+    if (target) targets.set(destinationKey(target), target)
+  }
+  return [...targets.values()]
 }
 
 // Literal calls in submitted code may be conditional or never executed.

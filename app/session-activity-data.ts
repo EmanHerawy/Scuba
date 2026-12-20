@@ -70,7 +70,7 @@ export function timings(e: ActivityEvent): Intervals {
   }
   const samples = responseSamples(e)
   if (samples.length) result.response = samples.reduce((a, b) => a + b, 0)
-  if ((e.result !== undefined || e.execution || e.failed !== undefined || e.fileChangeStatus || e.commandStatus || e.search) && e.completedAt != null) {
+  if ((e.result !== undefined || e.execution || e.failed !== undefined || e.fileChangeStatus || e.commandStatus || e.search || e.webRecord) && e.completedAt != null) {
     const total = interval(e.requestAt, e.completedAt)
     if (total != null) result.total = total
   }

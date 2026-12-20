@@ -27,3 +27,31 @@ assert.ok(!JSON.stringify(web.map(x=>x.target)).includes('utm=hidden'))
 assert.ok(networkTree(web).some(n=>n.label==='Web searches' && n.children.length===3))
 assert.equal(webTargets('web_search',{query:'password=secret-value'})[0].query,'[Query hidden]')
 console.log('Web access tests passed')
+
+// Structured Codex web.search extensions can accompany a code-mode request.
+const webItem = { type: 'Extension', kind: 'web.search', id: 'exec-web-1',
+  query: 'Wikipedia octopus', action: { type: 'search', query: 'Wikipedia octopus' },
+  results: [{ type: 'text_result', url: 'https://en.wikipedia.org/wiki/Octopus?tracking=private' },
+    { type: 'text_result', url: 'https://user:password@example.org/secret/token-value' }] }
+const webEvent = row('event_msg', { type: 'item_completed', item: webItem,
+  started_at_ms: Date.parse(timestamp), completed_at_ms: Date.parse(timestamp) })
+const recorded = parseSession([meta, webEvent, webEvent,
+  row('event_msg', { type: 'item_completed', item: { ...webItem, kind: 'other' } })].join('\n'))
+const webRecords = accessEntries(recorded.timelineEvents ?? recorded.events).network
+assert.equal(recorded.events.filter(e => e.webRecord).length, 1)
+assert.ok(webRecords.some(x => x.target.query === 'Wikipedia octopus' && !x.target.inferred))
+assert.ok(webRecords.some(x => x.target.host === 'en.wikipedia.org' && x.target.action === 'Search result'))
+assert.ok(!JSON.stringify(webRecords.map(x => x.target)).includes('tracking='))
+assert.ok(!JSON.stringify(webRecords.map(x => x.target)).includes('user:password'))
+assert.ok(webRecords.some(x => x.target.action === 'Search result' && x.target.path?.includes('[redacted]')))
+const opened = parseSession([meta, row('event_msg', { type: 'item_completed', item: {
+  type: 'Extension', kind: 'web.search', id: 'open-1', query: 'https://en.wikipedia.org/wiki/Octopus',
+  action: { type: 'openPage', url: 'https://en.wikipedia.org/wiki/Octopus' },
+  results: [{ type: 'text_result', url: 'https://en.wikipedia.org/wiki/Octopus' }]
+} }), row('event_msg', { type: 'item_completed', thread_id: 'another-thread', item: webItem })].join('\n'))
+const openTargets = accessEntries(opened.timelineEvents ?? opened.events).network
+assert.equal(openTargets.length, 1)
+assert.equal(openTargets[0].target.action, 'Open')
+assert.equal(openTargets[0].target.host, 'en.wikipedia.org')
+assert.equal(opened.events.find(e => e.webRecord)?.webRecord.action, 'open')
+console.log('Structured web search tests passed')

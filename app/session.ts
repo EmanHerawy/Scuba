@@ -18,6 +18,7 @@ import { applyRuntimeItem } from './runtime-records.ts'
 import { collaborationChildren, collaborationItem, mergeChildState, parentThread, selectedSkills } from './session-runtime-evidence.ts'
 import type { ChildState, Collaboration, SkillActivation } from './session-runtime-evidence.ts'
 import type { ApprovalCapture } from './approval-capture.ts'
+import { webRuntimeRecord } from './web-runtime-record.ts'
 
 export type ApprovalEvidence = {
   decision: 'Approved' | 'Denied' | 'Pending' | 'Blocked' | 'Cancelled' | 'Unknown' | 'No grant'; actor?: string; method?: string
@@ -31,7 +32,8 @@ export type AgentEvent = {
   key: number; at: number; sourceId?: string; kind: 'User request' | 'Assistant response' | 'Tool call' | 'Command'
   title: string; input: string; result?: string; requestAt?: number; completedAt?: number; exit?: number; execution?: boolean
   commandStatus?: 'declined'; escalationRequested?: boolean
-  runtimeRecord?: 'command' | 'file-change' | 'collaboration'; fileChangeStatus?: 'completed' | 'failed' | 'declined' | 'unknown'
+  runtimeRecord?: 'command' | 'file-change' | 'collaboration' | 'web-tool'; fileChangeStatus?: 'completed' | 'failed' | 'declined' | 'unknown'
+  webRecord?: { action: 'search' | 'open' | 'find' | 'other'; resultCount?: number }
   runtimeItemId?: string; collaboration?: Collaboration
   approvalHistory?: ApprovalEvidence[]
   fileTargets?: FileTarget[]; webTargets?: Destination[]
@@ -127,6 +129,7 @@ export function parseSession(text: string): Session {
   const mcpCalls = new Map<string, AgentEvent>()
   const searchCalls = new Map<string, AgentEvent>()
   const webCalls = new Map<string, AgentEvent>()
+  const webItems = new Set<string>()
   const searchItems = new Set<string>()
   const messages = new Set<string>()
   const runtimeItems = new Set<string>()
@@ -263,6 +266,12 @@ export function parseSession(text: string): Session {
       applyMcpRecord(target, mcp, at)
     }
     const item = row.type === 'event_msg' && payload.type === 'item_completed' ? record(payload.item) : {}
+    const webEvent = row.type === 'event_msg' && (payload.thread_id == null || payload.thread_id === session.id)
+      ? webRuntimeRecord(payload, ordinal, at) : undefined
+    if (webEvent?.sourceId) {
+      if (!webItems.has(webEvent.sourceId)) { webItems.add(webEvent.sourceId); session.events.push(webEvent) }
+      continue
+    }
     const collaboration = collaborationItem(item, session.id)
     if (collaboration && typeof item.id === 'string' && /^[\w.-]{1,256}$/.test(item.id)) {
       const prior = collaborationItems.get(item.id)

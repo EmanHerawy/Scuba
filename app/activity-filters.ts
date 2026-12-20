@@ -8,6 +8,7 @@ export function toolNames(event: AgentEvent): string[] {
   return event.steps?.length ? event.steps.map(step => step.name) : toolEvent(event) ? [event.title] : []
 }
 export function outcome(event: AgentEvent): Outcome {
+  if (event.webRecord) return 'result'
   if (event.fileChangeStatus === 'failed') return 'error'
   if (event.fileChangeStatus === 'completed') return 'success'
   if (event.fileChangeStatus === 'declined' || event.fileChangeStatus === 'unknown') return 'missing'

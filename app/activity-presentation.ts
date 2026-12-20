@@ -84,6 +84,9 @@ export function activityPreview(event: AgentEvent) {
 
 export function activityStatus(event: AgentEvent): string | undefined {
   if (!toolEvent(event)) return undefined
+  if (event.webRecord) return (event.webRecord.action === 'open' ? 'Web page open'
+    : event.webRecord.action === 'find' ? 'Web page find'
+    : event.webRecord.action === 'search' ? 'Web search' : 'Web tool record') + ' completed (recorded)'
   if (event.collaboration) return 'Operation ' + event.collaboration.status.replaceAll('_', ' ')
   if (event.fileChangeStatus) return event.fileChangeStatus === 'completed' ? 'Change completed (reported)'
     : event.fileChangeStatus === 'failed' ? 'Change failed' : event.fileChangeStatus === 'declined' ? 'Change declined' : 'Change status unavailable'
@@ -114,6 +117,7 @@ export function activityStatus(event: AgentEvent): string | undefined {
 }
 
 export function activitySource(event: AgentEvent) {
+  if (event.webRecord) return 'Session · web tool record'
   if (event.collaboration) return 'Session · collaboration record'
   if (event.fileChangeStatus) return 'Session · file change record'
   if (event.runtimeRecord === 'command') return 'Session · command execution record'

@@ -23,6 +23,8 @@ const action = (entry: Entry) => 'operation' in entry.target ? entry.target.oper
 const actionLabels: Record<string, string> = { Fetch: 'Page request', Open: 'Open request', Find: 'Find request' }
 const actionLabel = (value: string) => actionLabels[value] ?? value
 const evidence = (entry: Entry) => {
+  if ('action' in entry.target && entry.target.action === 'Search result') return 'Returned search result'
+  if (entry.event.webRecord) return 'Web tool record'
   if (!('evidence' in entry.target)) return entry.target.inferred ? 'Possible web request from a script' : 'Web tool request'
   return entry.target.evidence === 'Shell hint' ? 'Command suggests access'
     : entry.target.evidence === 'Code hint' ? 'Possible file request from a script'
@@ -123,14 +125,16 @@ export function SessionAccess({ records, active, focusFiles, checkedAt, stale, l
             <p className="session-note">History from available session records. {panel.column === 'network'
               ? 'Searches and addresses come from web tool requests. Calls found in code may not have run.'
               : 'Requests and hints do not confirm file access. A reported success describes the request at that time.'}</p>
-            <h3>{panel.column === 'files' ? 'Interaction history' : 'Request history'}</h3>
+            <h3>{panel.column === 'files' ? 'Interaction history' : 'Web history'}</h3>
             <div className="access-history-wrap"><table className="access-history-table">
               <thead><tr><th scope="col">When</th><th scope="col">Action</th><th scope="col">Evidence</th>
                 <th scope="col">Outcome</th><th scope="col">Details</th></tr></thead>
               <tbody>{history.map((row, index) => <tr key={row.event.key + ':' + index}>
                 <td data-label="When"><time dateTime={new Date(row.event.at).toISOString()}>{absoluteTime(row.event.at)}</time></td>
                 <td data-label="Action"><strong>{actionLabel(action(row))}</strong></td>
-                <td data-label="Evidence">{evidence(row)}</td><td data-label="Outcome">{unverified(row) ? 'Access unverified' : entryStatus(row.event, 'operation' in row.target ? row.target : undefined)}</td>
+                <td data-label="Evidence">{evidence(row)}</td><td data-label="Outcome">
+                  {'action' in row.target && row.target.action === 'Search result' ? 'Result returned'
+                    : unverified(row) ? 'Access unverified' : entryStatus(row.event, 'operation' in row.target ? row.target : undefined)}</td>
                 <td data-label="Details"><div className="access-history-actions">
                   <button onClick={() => visit(row.event)}>View in Activity</button>
                   {patchFor(row) && <button onClick={() => setPatch(patchFor(row) ?? null)}>View changes</button>}
@@ -174,7 +178,7 @@ function AccessColumn<T extends Entry>({ title, column, entries, build, onOpen, 
   }
   const roots = stable(nodes)
   const activeFilters = !!query || act !== 'all' || result !== 'all' || scope !== 'all' || source !== 'all'
-  const actions = column === 'files' ? ['Read', 'Write', 'Edit', 'Create', 'Delete', 'Change'] : ['Search', 'Image search', 'Fetch', 'Open', 'Find']
+  const actions = column === 'files' ? ['Read', 'Write', 'Edit', 'Create', 'Delete', 'Change'] : ['Search', 'Image search', 'Search result', 'Fetch', 'Open', 'Find']
   function toggle(id: string, value?: boolean) {
     setExpanded(old => { const next = new Set(old); if (value ?? !old.has(id)) next.add(id); else next.delete(id); return next })
   }
@@ -240,7 +244,7 @@ function AccessColumn<T extends Entry>({ title, column, entries, build, onOpen, 
     </div>}
     {activeFilters && <button className="access-clear" onClick={reset}>Clear filters</button>}
     {entries.length ? <>
-      <div className="access-columns-label"><span>{column === 'files' ? 'Path' : 'Search or address'}</span><span>{column === 'files' ? 'Last action' : 'Last request'}</span><span>When</span></div>
+      <div className="access-columns-label"><span>{column === 'files' ? 'Path' : 'Search or address'}</span><span>{column === 'files' ? 'Last action' : 'Last record'}</span><span>When</span></div>
       <div className="access-tree" ref={tree} role="tree" aria-label={title}>
         {roots.map((item, index) => render(item, index === 0, 0))}
       </div>
@@ -248,6 +252,6 @@ function AccessColumn<T extends Entry>({ title, column, entries, build, onOpen, 
     </> : <div className="access-empty"><strong>{column === 'files' ? 'No recorded interactions in this session' : 'No web activity recorded'}</strong>
       <p>{column === 'files' ? 'File requests appear here when the session records a recognizable path.' : 'No recognizable web searches or addresses were found. Check Activity for other tool requests.'}</p>
       {emptyActions && <div className="session-section-actions">{emptyActions}</div>}</div>}
-    <p className="access-source">Source · {column === 'files' ? 'Session tool records' : 'Web tool requests and possible calls in code'}</p>
+    <p className="access-source">Source · {column === 'files' ? 'Session tool records' : 'Web search records, tool requests and possible calls in code'}</p>
   </section>
 }
