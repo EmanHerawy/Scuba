@@ -31,6 +31,13 @@ function readMotionPreference() {
   try { return localStorage.getItem(motionPreferenceKey) !== 'off' } catch { return true }
 }
 
+function TankHeroArtwork() {
+  return <div className="tank-hero-art" aria-hidden="true">
+    <img className="tank-hero-reef" src={tankWater} alt="" draggable={false}/>
+    <img className="tank-hero-fish" src={tankFish} alt="" draggable={false}/>
+  </div>
+}
+
 function TankWater({ fish = 1 }: { fish?: number }) {
   const artwork = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -243,7 +250,10 @@ function App() {
           interval={interval} setIntervalSeconds={setIntervalSeconds}
           onOpenMonitoring={() => setPanel({ container: current, engine: selection.engine })}/>
       </> : <>
-        <div className="tank-hero"><h1 ref={heading} tabIndex={-1}>Tanks</h1><p>Choose a tank to dive into.</p></div>
+        <div className="tank-hero">
+          <div className="tank-hero-copy"><h1 ref={heading} tabIndex={-1}>Tanks</h1><p>Choose a tank to dive into.</p></div>
+          <TankHeroArtwork/>
+        </div>
         <div className="controls tank-controls">
           <label className="tank-search"><span className="tank-sr">Search</span><input ref={search} type="search"
             placeholder="Search by container name or ID" value={query} onChange={e => setQuery(e.target.value)}/></label>

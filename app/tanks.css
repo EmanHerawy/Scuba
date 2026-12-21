@@ -14,9 +14,18 @@ body:has(.tanks) { min-height: 100vh; }
 .tank-engine[data-connected=true]::before { content: ''; display: inline-block; width: .6em; height: .6em; margin-inline-end: .6em; border-radius: 50%; background: #66efc7; }
 .tanks { max-width: 1840px; padding: 0 clamp(16px, 2.3vw, 36px) 36px; }
 .tanks .connection { margin-block-start: 16px; }
-.tank-hero { display: grid; align-content: center; min-height: clamp(120px, 11vw, 175px); padding-inline: 4px; }
+.tank-hero { position: relative; display: grid; align-content: center; min-height: clamp(150px, 14vw, 220px); padding-inline: 4px; overflow: hidden; }
+.tank-hero-copy { position: relative; z-index: 1; width: fit-content; max-width: 51%; }
 .tank-hero h1 { margin: 0; font-size: clamp(3rem, 5vw, 5rem); line-height: 1.02; letter-spacing: -.035em; font-weight: 750; }
 .tank-hero p { margin: .18em 0 0; font-size: clamp(1.05rem, 1.7vw, 1.55rem); color: #d6e2e4; }
+.tank-hero-art { position: absolute; inset: 0 0 0 auto; width: min(48%, 720px); overflow: hidden; pointer-events: none; }
+.tank-hero-reef { position: absolute; bottom: 0; left: 0; width: 100%; height: auto; mask-image: linear-gradient(to right, transparent, #000 9%); }
+.tank-hero-fish { position: absolute; left: 41%; top: 4%; width: 31%; height: auto; transform: scaleX(-1); }
+.tanks[data-motion=true] .tank-hero-fish { animation: tank-hero-swim 7s ease-in-out infinite alternate; }
+@keyframes tank-hero-swim { to { transform: translate(3px, -3px) scaleX(-1); } }
+@media (prefers-reduced-motion: reduce) {
+  .tanks[data-motion=true] .tank-hero-fish { animation: none; }
+}
 .tank-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .tanks .tank-controls { display: grid; grid-template-columns: minmax(0, 3fr) minmax(130px, 1fr) auto; gap: clamp(8px, 1.3vw, 22px); margin: 4px 0 16px; }
 .tank-controls :is(input, select, button) { width: 100%; background: var(--tank-panel); color: inherit; border-color: var(--tank-line); min-height: 48px; font-size: clamp(1rem, 1.3vw, 1.25rem); }
@@ -70,7 +79,9 @@ body:has(.tanks) { min-height: 100vh; }
   .tank-engine { font-size: .75rem; }
   .tanks .tank-controls { grid-template-columns: minmax(0, 1fr) auto; }
   .tank-search { grid-column: 1 / -1; }
-  .tank-hero { min-height: 104px; }
+  .tank-hero { min-height: 125px; }
+  .tank-hero-art { width: 46%; }
+  .tank-hero-fish { left: 35%; width: 49%; top: 14%; }
   .passport-header { gap: 8px; }
   .passport-header .tank-engine { display: none; }
   .passport-header .view-tank-trigger { margin-inline-start: auto; }
