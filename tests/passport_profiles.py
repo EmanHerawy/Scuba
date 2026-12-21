@@ -10,7 +10,7 @@ import urllib.request
 import urllib.error
 import uuid
 
-from local_smoke import DockerHandler, Engine, FIRST, row, scuba
+from local_smoke import DockerHandler, Engine, FIRST, exec_output, is_agent_probe, row, scuba
 
 UUID = "00000000-0000-0000-0000-000000000001"
 CLAUDE = "/home/agent/.claude/projects/work/" + UUID + ".jsonl"
@@ -51,6 +51,7 @@ FILES[CAPTURE] = json.dumps(CAPTURE_RECORD) + "\n" + json.dumps({**CAPTURE_RECOR
 
 class ProfileEngine(Engine):
     alias_home = False
+    numeric_unmapped = False
     wrong_owner = False
     archives = []
     execs = {}
@@ -64,7 +65,13 @@ class Handler(DockerHandler):
 
     def do_GET(self):
         path = urllib.parse.urlsplit(self.path).path
-        if path.endswith("/containers/" + FIRST + "/json") and self.server.alias_home:
+        if path.endswith("/containers/" + FIRST + "/json") and self.server.numeric_unmapped:
+            self.reply(200, {"Id": FIRST, "State": {"Running": True, "StartedAt": self.server.started},
+                             "Config": {"Image": "example", "User": "501:20",
+                                        "Env": ["HOME=/home/agent", "CODEX_HOME=/home/agent/.codex"]}})
+        elif path.endswith("/containers/" + FIRST + "/top") and self.server.numeric_unmapped:
+            self.reply(200, {"Titles": ["PID", "USER", "COMMAND"], "Processes": [["1", "501", "codex"]]})
+        elif path.endswith("/containers/" + FIRST + "/json") and self.server.alias_home:
             self.reply(200, {"Id": FIRST, "State": {"Running": True, "StartedAt": self.server.started},
                              "Config": {"Image": "example", "User": "1000:1000", "Entrypoint": ["codex"],
                                         "Env": ["HOME=/home/agent", "CODEX_HOME=/home/agent/.codex"]}})
@@ -114,12 +121,15 @@ class Handler(DockerHandler):
         body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
         if path.endswith("/containers/" + FIRST + "/exec"):
             cmd = json.loads(body)["Cmd"]
-            assert cmd[0] in ("/usr/bin/find", "/usr/bin/stat", "/usr/bin/tail")
+            assert is_agent_probe(cmd) or cmd[0] in ("/usr/bin/find", "/usr/bin/stat", "/usr/bin/tail")
             key = str(len(self.server.execs))
             self.server.execs[key] = cmd
             self.reply(201, {"Id": key})
         elif re.search(r"/exec/[^/]+/start$", path):
             cmd = self.server.execs[path.split("/")[-2]]
+            if is_agent_probe(cmd):
+                exec_output(self, b"codex\n" if self.server.alias_home else b"codex\nclaude\n")
+                return
             if cmd[0] == "/usr/bin/tail":
                 assert cmd[1:] == ["-c", str(192 * 1024), CAPTURE]
                 self.server.tail_reads += 1
@@ -134,8 +144,9 @@ class Handler(DockerHandler):
                 self.close_connection = True
                 return
             if cmd[0] == "/usr/bin/stat":
-                assert cmd[1:4] == ["-c", "%u %F", "--"] and cmd[4] == "/home/agent"
-                data = (b"2000 directory\n" if self.server.wrong_owner else b"1000 directory\n")
+                assert cmd[1:4] == ["-c", "%u %F", "--"] and cmd[4] in ("/home/agent", "/home/agent/.codex")
+                data = (b"2000 directory\n" if self.server.wrong_owner else
+                        b"501 directory\n" if self.server.numeric_unmapped else b"1000 directory\n")
                 self.send_response(101, "Switching Protocols")
                 self.send_header("Connection", "Upgrade")
                 self.send_header("Upgrade", "tcp")
@@ -177,7 +188,8 @@ def main():
                     inventory = request("/api/inventory")["containers"][0]
                     assert "discovery" not in inventory and engine.archives == [], "inventory read private files"
                     discovery = request("/api/tanks/" + FIRST + "/discovery?engine=fixture-engine")
-                    assert discovery["targets"] == [{"agent": "claude", "evidence": "Entrypoint"}]
+                    assert discovery["targets"] == [{"agent": "codex", "evidence": "Executable found"},
+                                                    {"agent": "claude", "evidence": "Executable found"}]
                     checked = request("/api/tanks/" + FIRST + "/check?engine=fixture-engine")
                     assert len(checked["targets"]) == 2 and engine.archives == []
                     base = "/api/passport/" + FIRST + "/auto?"
@@ -248,6 +260,16 @@ def main():
                     assert alias["session_count"] == 1 and alias["session_files"][0]["workspace"] == "/other"
                     engine.wrong_owner = True
                     rejected = request(base + "agent=codex&catalog=true")
+                    assert not rejected["profile"]["verified"] and rejected["session_status"] == "discovery_unavailable"
+                    engine.alias_home = False
+                    engine.numeric_unmapped = True
+                    engine.wrong_owner = False
+                    numeric = request(base + "agent=codex&profile=501&catalog=true&settings=false")
+                    assert numeric["profile"] == {"user": "501", "home": "/home/agent",
+                                                  "config_home": "/home/agent/.codex", "verified": True}
+                    assert numeric["session_count"] == 1
+                    engine.wrong_owner = True
+                    rejected = request(base + "agent=codex&profile=501&catalog=true&settings=false")
                     assert not rejected["profile"]["verified"] and rejected["session_status"] == "discovery_unavailable"
             finally:
                 engine.shutdown()

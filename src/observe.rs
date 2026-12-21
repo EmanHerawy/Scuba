@@ -314,8 +314,10 @@ fn parse_processes(titles: &[String], rows: Vec<Vec<String>>) -> Option<Vec<Proc
 }
 
 pub(crate) async fn processes(docker: &Docker, id: &str) -> Source<Vec<Process>> {
+    // Docker splits top rows on whitespace, keeping the rest in the last column.
+    // Keep lstart last because its date contains spaces.
     let options = TopOptionsBuilder::default()
-        .ps_args("-eo pid,ppid,stat,lstart,user,comm")
+        .ps_args("-eo pid,ppid,stat,user,comm,lstart")
         .build();
     match docker.top_processes(id, Some(options)).await {
         Ok(top) => parse_processes(
@@ -325,7 +327,7 @@ pub(crate) async fn processes(docker: &Docker, id: &str) -> Source<Vec<Process>>
         .map_or(Source::Unavailable, Source::Available),
         Err(_) => {
             let fallback = TopOptionsBuilder::default()
-                .ps_args("-eo pid,ppid,stat,lstart,comm")
+                .ps_args("-eo pid,ppid,stat,comm,lstart")
                 .build();
             match docker.top_processes(id, Some(fallback)).await {
                 Ok(top) => parse_processes(

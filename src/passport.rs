@@ -122,16 +122,6 @@ pub(crate) fn agent_name(name: &str) -> Option<Agent> {
     }
 }
 
-pub(crate) fn image_agent(image: &str) -> Option<Agent> {
-    let name = image.rsplit('/').next()?.split([':', '@']).next()?;
-    match name {
-        "fishbowl-codex" => Some(Agent::Codex),
-        "fishbowl-claude" => Some(Agent::Claude),
-        "fishbowl-kimi" => Some(Agent::Kimi),
-        _ => None,
-    }
-}
-
 fn safe_image(image: String) -> Option<String> {
     (image.len() <= 256
         && !image.is_empty()
@@ -643,32 +633,21 @@ pub(crate) async fn auto(
         }
         let config = detail.config.as_ref();
         let image = config.and_then(|c| c.image.clone()).and_then(safe_image);
-        let entry = config
-            .and_then(|c| c.entrypoint.as_ref())
-            .and_then(|e| e.first())
-            .and_then(|s| agent_name(s));
-        let hint = image.as_deref().and_then(image_agent);
-        // An image name is a hint and cannot select a profile.
-        let requested = query.agent;
-        let process_match = if requested.is_some() && requested != entry {
-            let selected = requested.unwrap();
-            super::tanks::checked_process_agent(&docker, &id, selected).await
+        let state = detail.state.as_ref();
+        let running = state.and_then(|s| s.running) == Some(true)
+            && state.and_then(|s| s.paused) != Some(true);
+        let available = if running {
+            super::tanks::executable_agents(&docker, &id).await?
         } else {
-            false
+            vec![]
         };
-        if requested.is_some() && requested != entry && !process_match {
+        if running && query.agent.is_some_and(|agent| !available.contains(&agent)) {
             return Err(Failure::Unavailable);
         }
-        let agent = requested.or(entry);
-        let source = if process_match {
-            Some("Process seen")
-        } else if entry.is_some() {
-            Some("Container entrypoint")
-        } else {
-            None
-        };
-        let _image_hint = hint;
-        let state = detail.state.as_ref();
+        let agent = query.agent.or_else(|| {
+            available.first().copied().filter(|_| available.len() == 1)
+        });
+        let source = agent.filter(|agent| available.contains(agent)).map(|_| "Executable found");
         let started_at = state
             .and_then(|s| s.started_at.clone())
             .filter(|t| !t.starts_with("0001-"));
@@ -676,8 +655,6 @@ pub(crate) async fn auto(
             .as_deref()
             .and_then(|t| DateTime::parse_from_rfc3339(t).ok())
             .and_then(|t| u64::try_from(t.timestamp_millis()).ok());
-        let running = state.and_then(|s| s.running) == Some(true)
-            && state.and_then(|s| s.paused) != Some(true);
         let mut result = Passport {
             container: detail.clone().into(),
             configured_image: image,
@@ -990,11 +967,6 @@ mod tests {
             assert!(!valid_path(path));
         }
         assert_eq!(agent_name("/opt/agent-cli/bin/codex"), Some(Agent::Codex));
-        assert_eq!(
-            image_agent("registry.example/fishbowl-claude:2.1"),
-            Some(Agent::Claude)
-        );
-        assert_eq!(image_agent("sha256:abcd"), None);
     }
     #[test]
     fn selects_newest_valid_file_and_marks_run() {
@@ -1072,13 +1044,7 @@ pub(crate) async fn memory(
             return Err(Failure::Unavailable);
         }
         let config = detail.config.as_ref();
-        let entry = config
-            .and_then(|c| c.entrypoint.as_ref())
-            .and_then(|e| e.first())
-            .and_then(|s| agent_name(s));
-        if entry != Some(query.agent)
-            && !super::tanks::checked_process_agent(&docker, &id, query.agent).await
-        {
+        if !super::tanks::checked_executable_agent(&docker, &id, query.agent).await {
             return Err(Failure::Unavailable);
         }
         let configured = config

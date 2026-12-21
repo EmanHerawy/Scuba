@@ -115,8 +115,8 @@ export function ViewTank({ container, engine, discovery, enabled, live, interval
     return () => { controller.abort(); clearTimeout(timer) }
   }, [id, engine, details, enabled, live, tab, logsOpen, manual, interval])
 
-  async function checkProcesses() {
-    if (checking || !enabled.processes) return
+  async function checkAgents() {
+    if (checking) return
     const controller = new AbortController()
     checkRequest.current = controller
     setChecking(true); setCheckError('')
@@ -207,10 +207,9 @@ export function ViewTank({ container, engine, discovery, enabled, live, interval
         {onOpen && <section><h3>Agent discovery</h3>
           {targets.length > 0 ? <><p>Choose a confirmed profile.</p><div className="view-tank-actions">{targets.map(target =>
             <button key={target.agent} onClick={() => onOpen(target.agent)}>{agentNames[target.agent]} · {target.evidence} ›</button>)}</div></>
-            : <p className="view-tank-note">{discovery?.image_hint ? 'Image hint · ' + agentNames[discovery.image_hint] + '. Profile unconfirmed.' : 'No confirmed profile is available.'}</p>}
-          {state === 'running' && <button disabled={checking || !enabled.processes} onClick={() => void checkProcesses()}>
-            {checking ? 'Checking…' : 'Check running processes'}</button>}
-          {!enabled.processes && <p className="view-tank-note">Process collection is disabled in monitoring settings.</p>}
+            : <p className="view-tank-note">No agent executable has been confirmed on the container PATH.</p>}
+          {state === 'running' && <button disabled={checking} onClick={() => void checkAgents()}>
+            {checking ? 'Checking…' : 'Check installed agents'}</button>}
           {checkError && <p role="status">{checkError}</p>}
         </section>}
       </div>}

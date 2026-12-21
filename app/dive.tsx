@@ -170,7 +170,7 @@ export function Dive({ id, agent, engine, view, onViewChange, onSessionChange, s
   }
   const sessionControls = { files: sessionFiles, selection, activeKey, onSelect: selectSession }
   const passportCandidate: Candidate = { agent, user: profileChoice ?? passport?.profile?.user ?? null,
-    evidence: passport?.identity_source ?? 'Entrypoint' }
+    evidence: passport?.identity_source ?? 'Executable found' }
   const newSessions = selection && sessionFiles.some(file => !pinnedFiles.current.has(file.session_id ?? file.key))
 
   return <div className="dive">

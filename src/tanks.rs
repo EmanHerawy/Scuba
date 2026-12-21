@@ -14,7 +14,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use super::passport::{Agent, agent_name, image_agent};
+use super::passport::{Agent, agent_name, exec_bytes};
 
 fn now() -> u128 {
     SystemTime::now()
@@ -54,15 +54,6 @@ fn running(detail: &ContainerInspectResponse) -> bool {
         && detail.state.as_ref().and_then(|s| s.paused) != Some(true)
 }
 
-fn entry_agent(detail: &ContainerInspectResponse) -> Option<Agent> {
-    detail
-        .config
-        .as_ref()
-        .and_then(|c| c.entrypoint.as_ref())
-        .and_then(|entry| entry.first())
-        .and_then(|s| agent_name(s))
-}
-
 #[derive(Clone, Serialize)]
 pub(crate) struct Target {
     agent: Agent,
@@ -78,42 +69,17 @@ pub(crate) struct Discovery {
     image_hint: Option<Agent>,
 }
 
-fn supported(agent: Agent) -> bool {
-    matches!(agent, Agent::Codex | Agent::Claude)
-}
-
 fn discovery(id: &str, detail: &ContainerInspectResponse) -> Discovery {
-    let entry = entry_agent(detail);
-    let hint = detail
-        .config
-        .as_ref()
-        .and_then(|c| c.image.as_deref())
-        .and_then(image_agent);
-    let targets = entry
-        .filter(|a| supported(*a))
-        .map(|agent| Target {
-            agent,
-            evidence: "Entrypoint",
-        })
-        .into_iter()
-        .collect::<Vec<_>>();
-    let outcome = if !running(detail) {
-        "stopped"
-    } else if !targets.is_empty() {
-        "confirmed"
-    } else if entry.is_some() {
-        "unsupported"
-    } else if hint.is_some() {
-        "hint"
-    } else {
-        "unknown"
-    };
     Discovery {
         id: id.into(),
         checked_ms: now(),
-        outcome,
-        targets,
-        image_hint: hint,
+        outcome: if running(detail) {
+            "unknown"
+        } else {
+            "stopped"
+        },
+        targets: vec![],
+        image_hint: None,
     }
 }
 
@@ -122,30 +88,26 @@ pub(crate) async fn discover(
     Path(id): Path<String>,
     Query(query): Query<EngineQuery>,
 ) -> Result<Json<Discovery>, Failure> {
-    tokio::time::timeout(Duration::from_secs(8), async {
-        let (_, detail) = inspect(&app, &id, query.engine.as_deref()).await?;
-        Ok(Json(discovery(&id, &detail)))
-    })
-    .await
-    .map_err(|_| Failure::Unavailable)?
+    check(State(app), Path(id), Query(query)).await
 }
 
-// Process inspection is only performed on request. Names come from Docker top's
-// command-name column and never from process arguments.
-async fn process_agents(docker: &Docker, id: &str) -> Option<Vec<Agent>> {
-    use super::observe::{Source, processes};
-    let Source::Available(rows) = processes(docker, id).await else {
-        return None;
-    };
-    let mut agents = Vec::new();
-    for row in rows {
-        if let Some(agent) = agent_name(&row.name).filter(|a| supported(*a)) {
-            if !agents.contains(&agent) {
-                agents.push(agent);
-            }
-        }
-    }
-    Some(agents)
+// Check for executable files on the container's PATH as its configured user.
+// The fixed script never receives container names or other user input.
+pub(crate) async fn executable_agents(docker: &Docker, id: &str) -> Result<Vec<Agent>, Failure> {
+    let script = r#"for agent in codex claude kimi; do
+        path=$(command -v "$agent") || continue
+        if [ -f "$path" ] && [ -x "$path" ]; then printf '%s\n' "$agent"; fi
+    done
+    exit 0"#;
+    let output = exec_bytes(
+        docker,
+        id,
+        vec!["/bin/sh".into(), "-c".into(), script.into()],
+        256,
+    )
+    .await?;
+    let text = std::str::from_utf8(&output).map_err(|_| Failure::Unavailable)?;
+    Ok(text.lines().filter_map(agent_name).collect())
 }
 
 // Associate a harness with the accounts observed in Docker's process list.
@@ -165,10 +127,10 @@ pub(crate) async fn profile_users(docker: &Docker, id: &str, agent: Agent) -> Op
     Some(users.into_iter().collect())
 }
 
-pub(crate) async fn checked_process_agent(docker: &Docker, id: &str, agent: Agent) -> bool {
-    process_agents(docker, id)
+pub(crate) async fn checked_executable_agent(docker: &Docker, id: &str, agent: Agent) -> bool {
+    executable_agents(docker, id)
         .await
-        .is_some_and(|agents| agents.contains(&agent))
+        .is_ok_and(|agents| agents.contains(&agent))
 }
 
 pub(crate) async fn check(
@@ -182,9 +144,7 @@ pub(crate) async fn check(
         if !running(&detail) {
             return Ok(Json(result));
         }
-        let agents = process_agents(&docker, &id)
-            .await
-            .ok_or(Failure::Unavailable)?;
+        let agents = executable_agents(&docker, &id).await?;
         let after = docker
             .inspect_container(&id, None::<InspectContainerOptions>)
             .await
@@ -200,7 +160,7 @@ pub(crate) async fn check(
             if !result.targets.iter().any(|target| target.agent == agent) {
                 result.targets.push(Target {
                     agent,
-                    evidence: "Process seen",
+                    evidence: "Executable found",
                 });
             }
         }

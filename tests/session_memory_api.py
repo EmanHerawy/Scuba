@@ -8,7 +8,7 @@ import tempfile
 import threading
 import urllib.parse
 
-from local_smoke import DockerHandler, Engine, FIRST, row, scuba
+from local_smoke import DockerHandler, Engine, FIRST, is_agent_probe, row, scuba
 
 UUID = "00000000-0000-0000-0000-000000000001"
 SESSION = "/home/agent/.codex/sessions/rollout-" + UUID + ".jsonl"
@@ -83,7 +83,9 @@ class Handler(DockerHandler):
             cmd = json.loads(body)["Cmd"]
             self.server.commands.append(cmd)
             status = 0
-            if cmd[0] == "/usr/bin/realpath":
+            if is_agent_probe(cmd):
+                data = b"codex\n"
+            elif cmd[0] == "/usr/bin/realpath":
                 target = cmd[-1]
                 data = (target + "\n").encode() if target in FILES or target in DIRS else b""
                 status = 0 if data else 1

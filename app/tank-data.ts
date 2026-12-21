@@ -3,7 +3,7 @@ import type { ContainerSecurity } from './passport-data'
 export type Container = { id: string; name: string; image: string; state: string }
 export type Inventory = { engine_id: string | null; observed_ms: number; containers: Container[] }
 export type Agent = 'codex' | 'claude' | 'kimi'
-export type Target = { agent: Agent; evidence: 'Entrypoint' | 'Process seen' }
+export type Target = { agent: Agent; evidence: 'Executable found' }
 export type Discovery = {
   id: string; checked_ms: number; outcome: 'confirmed' | 'hint' | 'unknown' | 'unsupported' | 'stopped'
   targets: Target[]; image_hint: Agent | null

@@ -70,9 +70,10 @@ containers on exit.
 
 ## Agent Passport
 
-Open a container in Tanks. Scuba automatically inspects its configured
-entrypoint and image, locates the most recently modified supported session in
-that container's profile, and reads it. The passport refreshes every 15 seconds
+Scuba checks the container's PATH for the Codex, Claude and Kimi executables
+as its configured user. An executable can be found even when no agent process
+is running. Open a detected agent in Tanks to locate its supported sessions.
+The passport refreshes every 15 seconds
 while it is open. The Refresh button also triggers a new check. No file path or
 manual import is required.
 
@@ -83,7 +84,7 @@ The page reports when history is partial, when a profile file predates the
 current run, and when discovery is unavailable. Kimi identity is supported,
 but its session format is not yet supported.
 
-The configured entrypoint is an identity hint. Session version, model and
+Executable discovery uses the container's configured user and PATH. Session version, model and
 permission settings come from the recorded session. Docker mount and isolation
 settings describe the container boundary. A profile volume can be shared across
 runs, so a recently modified file does not prove which process wrote it.

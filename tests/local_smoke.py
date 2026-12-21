@@ -20,6 +20,21 @@ REPLACEMENT = "c" * 64
 NAME = "<synthetic-tag>" + "long" * 35
 
 
+def is_agent_probe(command):
+    return command[:2] == ["/bin/sh", "-c"] and len(command) == 3 and "command -v" in command[2]
+
+
+def exec_output(handler, data):
+    handler.send_response(101, "Switching Protocols")
+    handler.send_header("Connection", "Upgrade")
+    handler.send_header("Upgrade", "tcp")
+    handler.end_headers()
+    if data:
+        handler.wfile.write(b"\x01\0\0\0" + len(data).to_bytes(4, "big") + data)
+    handler.wfile.flush()
+    handler.close_connection = True
+
+
 class Engine(socketserver.ThreadingUnixStreamServer):
     daemon_threads = True
     rows = []
@@ -45,6 +60,8 @@ class DockerHandler(http.server.BaseHTTPRequestHandler):
                 self.server.stall.wait(timeout=10)
             if not self.reply(200, self.server.rows) and waiting:
                 self.server.cancelled.set()
+        elif "/exec/" in path and path.endswith("/json"):
+            self.reply(200, {"Running": False, "ExitCode": 0})
         elif path.endswith("/json") and "/containers/" in path:
             container_id = path.split("/")[-2]
             if not any(row["Id"] == container_id for row in self.server.rows):
@@ -59,6 +76,18 @@ class DockerHandler(http.server.BaseHTTPRequestHandler):
                              "Running": state == "running"}, "Config": config})
         else:
             self.reply(400, {"message": "unexpected fixture request"})
+
+    def do_POST(self):
+        path = self.path.split("?")[0]
+        if "/containers/" in path and path.endswith("/exec"):
+            body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+            if is_agent_probe(json.loads(body)["Cmd"]):
+                self.reply(201, {"Id": "agent-" + path.split("/")[-2]})
+                return
+        elif "/exec/" in path and path.endswith("/start"):
+            exec_output(self, b"codex\n")
+            return
+        self.reply(404, {"message": "unexpected fixture request"})
 
     def reply(self, status, value):
         body = json.dumps(value).encode()

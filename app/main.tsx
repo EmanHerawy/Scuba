@@ -61,11 +61,10 @@ function TankCard({ container, discovery, stale, canOpen, onSelect }: {
   const description = container.state !== 'running' ? 'Container stopped'
     : targets.length > 1 ? targets.length + ' harnesses'
       : targets.length ? agentNames[targets[0].agent]
-        : discovery?.outcome === 'hint' && discovery.image_hint ? 'Image hint · ' + agentNames[discovery.image_hint]
-          : discovery?.outcome === 'pending' ? 'Checking harness…'
-            : discovery?.outcome === 'unavailable' ? 'Harness check unavailable' : 'Unknown harness'
+        : discovery?.outcome === 'pending' ? 'Checking agents…'
+          : discovery?.outcome === 'unavailable' ? 'Agent check unavailable' : 'No agent found'
   const evidence = targets.length === 1 ? targets[0].evidence : targets.length > 1
-    ? targets.map(t => agentNames[t.agent]).join(' · ') : 'No confirmed entrypoint'
+    ? targets.map(t => agentNames[t.agent]).join(' · ') : 'No confirmed executable'
   return <li><button className="tank-card" data-stale={stale} id={'container-' + container.id}
     aria-label={destinationName + ' · ' + container.name} onClick={onSelect}>
     <span className="tank-card-heading"><strong>{container.name}</strong>
@@ -124,7 +123,7 @@ function App() {
     return () => { request.current?.abort(); request.current = null }
   }, [])
 
-  // Each request inspects metadata only. Limit concurrent Docker inspections.
+  // Limit concurrent Docker discovery requests.
   useEffect(() => {
     if (!inventory) return
     const controller = new AbortController()

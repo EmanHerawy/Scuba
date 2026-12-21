@@ -174,6 +174,56 @@ async fn owned_directory(docker: &Docker, id: &str, path: &str, uid: &str) -> bo
     std::str::from_utf8(&output).is_ok_and(|text| text.trim() == format!("{uid} directory"))
 }
 
+// Some containers run with a numeric UID that has no passwd entry.
+// Use their configured paths only after checking directory ownership.
+async fn numeric_profile(
+    docker: &Docker,
+    id: &str,
+    agent: Agent,
+    user: &str,
+    configured_user: Option<&str>,
+    env: Option<&Vec<String>>,
+) -> Option<Profile> {
+    let parse_uid = |value: &str| {
+        (!value.is_empty() && value.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| value.parse::<u32>().ok())
+            .flatten()
+    };
+    let uid = parse_uid(user)?;
+    let configured = configured_user?.split(':').next()?;
+    if parse_uid(configured)? != uid {
+        return None;
+    }
+    let variable = |key: &str| {
+        env.and_then(|entries| {
+            entries
+                .iter()
+                .find_map(|s| s.strip_prefix(key)?.strip_prefix('='))
+        })
+    };
+    let (override_key, default_dir) = match agent {
+        Agent::Codex => ("CODEX_HOME", ".codex"),
+        Agent::Claude => ("CLAUDE_CONFIG_DIR", ".claude"),
+        Agent::Kimi => return None,
+    };
+    let home = variable("HOME")?;
+    let uid = uid.to_string();
+    if !owned_directory(docker, id, home, &uid).await {
+        return None;
+    }
+    let config_home = match variable(override_key) {
+        Some(path) if owned_directory(docker, id, path, &uid).await => path.to_owned(),
+        Some(_) => return None,
+        None => format!("{home}/{default_dir}"),
+    };
+    Some(Profile {
+        user: Some(uid),
+        home: Some(home.to_owned()),
+        config_home: Some(config_home),
+        verified: true,
+    })
+}
+
 pub(crate) async fn resolve_profile(
     docker: &Docker,
     id: &str,
@@ -189,26 +239,30 @@ pub(crate) async fn resolve_profile(
         verified: false,
     };
     let Some(user) = user else { return profile };
-    let Ok(passwd) = download(docker, id, "/etc/passwd").await else {
-        return profile;
+    let passwd = download(docker, id, "/etc/passwd").await.ok();
+    let account = passwd.as_deref().and_then(|passwd| {
+        passwd.lines().find_map(|line| {
+            let fields: Vec<_> = line.split(':').collect();
+            (fields.len() >= 7
+                && (fields[0] == user || fields[2] == user)
+                && fields[2].bytes().all(|b| b.is_ascii_digit())
+                && safe_path(fields[5])
+                && fields[5] != "/")
+                .then(|| {
+                    (
+                        fields[0].to_owned(),
+                        fields[2].to_owned(),
+                        fields[5].to_owned(),
+                    )
+                })
+        })
+    });
+    let Some((account, uid, home)) = account else {
+        return numeric_profile(docker, id, agent, user, configured_user, env)
+            .await
+            .unwrap_or(profile);
     };
-    let Some((account, uid, home)) = passwd.lines().find_map(|line| {
-        let fields: Vec<_> = line.split(':').collect();
-        (fields.len() >= 7
-            && (fields[0] == user || fields[2] == user)
-            && fields[2].bytes().all(|b| b.is_ascii_digit())
-            && safe_path(fields[5])
-            && fields[5] != "/")
-            .then(|| {
-                (
-                    fields[0].to_owned(),
-                    fields[2].to_owned(),
-                    fields[5].to_owned(),
-                )
-            })
-    }) else {
-        return profile;
-    };
+    let passwd = passwd.as_deref().unwrap_or_default();
     let configured = configured_user.and_then(|s| s.split(':').next());
     let same_user = configured.is_some_and(|s| {
         s == user

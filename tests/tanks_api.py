@@ -4,7 +4,7 @@ import tempfile
 import threading
 import urllib.parse
 
-from local_smoke import DockerHandler, Engine, FIRST, SECOND, row, scuba
+from local_smoke import DockerHandler, Engine, FIRST, SECOND, exec_output, is_agent_probe, row, scuba
 
 IMAGE = "sha256:" + "a" * 64
 HOST_PATH = "/private/synthetic-host-path"
@@ -13,7 +13,9 @@ HOST_PATH = "/private/synthetic-host-path"
 class Handler(DockerHandler):
     def do_GET(self):
         path = urllib.parse.urlsplit(self.path).path
-        if path.endswith("/images/" + IMAGE + "/json"):
+        if "/exec/" in path and path.endswith("/json"):
+            self.reply(200, {"Running": False, "ExitCode": 0})
+        elif path.endswith("/images/" + IMAGE + "/json"):
             self.reply(200, {"Id": IMAGE, "Os": "linux", "Architecture": "arm64"})
         elif path.endswith("/containers/" + FIRST + "/top"):
             self.server.top_calls += 1
@@ -41,6 +43,19 @@ class Handler(DockerHandler):
         else:
             super().do_GET()
 
+    def do_POST(self):
+        path = urllib.parse.urlsplit(self.path).path
+        if path.endswith(("/containers/" + FIRST + "/exec", "/containers/" + SECOND + "/exec")):
+            body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+            assert is_agent_probe(json.loads(body)["Cmd"])
+            container = path.split("/")[-2]
+            self.server.execs[container] = b"codex\nclaude\n" if container == FIRST else b""
+            self.reply(201, {"Id": container})
+        elif "/exec/" in path and path.endswith("/start"):
+            exec_output(self, self.server.execs[path.split("/")[-2]])
+        else:
+            self.reply(404, {"message": "unexpected endpoint"})
+
 
 def main():
     with tempfile.TemporaryDirectory(prefix="scuba-tanks-", dir="/tmp") as directory:
@@ -48,6 +63,7 @@ def main():
         with Engine(socket, Handler) as engine:
             engine.rows = [row(FIRST, "primary", "running"), row(SECOND, "hint", "running")]
             engine.top_calls = 0
+            engine.execs = {}
             worker = threading.Thread(target=engine.serve_forever)
             worker.start()
             try:
@@ -56,9 +72,11 @@ def main():
                     base = "/api/tanks/" + FIRST
                     confirmed = request(base + "/discovery?engine=fixture-engine")
                     assert confirmed["outcome"] == "confirmed"
-                    assert confirmed["targets"] == [{"agent": "codex", "evidence": "Entrypoint"}]
+                    expected = [{"agent": "codex", "evidence": "Executable found"},
+                                {"agent": "claude", "evidence": "Executable found"}]
+                    assert confirmed["targets"] == expected
                     hint = request("/api/tanks/" + SECOND + "/discovery?engine=fixture-engine")
-                    assert hint["outcome"] == "hint" and hint["targets"] == []
+                    assert hint["outcome"] == "unknown" and hint["targets"] == []
                     assert engine.top_calls == 0
                     assert request(base + "/details?engine=other", 409) == "engine_changed"
                     details = request(base + "/details?engine=fixture-engine")
@@ -74,9 +92,8 @@ def main():
                     assert request(base + "/mount/" + mount + "?engine=fixture-engine")["path"] == HOST_PATH
                     assert request(base + "/mount/" + mount + "?engine=other", 409) == "engine_changed"
                     checked = request(base + "/check?engine=fixture-engine")
-                    assert checked["targets"] == [{"agent": "codex", "evidence": "Entrypoint"},
-                                                  {"agent": "claude", "evidence": "Process seen"}]
-                    assert engine.top_calls == 1
+                    assert checked["targets"] == expected
+                    assert engine.top_calls == 0
                     assert request("/api/tanks/not-an-id/discovery", 404) == "removed"
                     request(base + "/details", 403, authorized=False)
             finally:

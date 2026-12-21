@@ -9,7 +9,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from local_smoke import DockerHandler, Engine, FIRST, row, scuba
+from local_smoke import DockerHandler, Engine, FIRST, exec_output, is_agent_probe, row, scuba
 
 PATH = "/home/agent/.codex/sessions/2026/rollout-test-00000000-0000-0000-0000-000000000001.jsonl"
 OTHER_PATH = "/home/agent/.codex/sessions/2026/rollout-other.jsonl"
@@ -72,13 +72,16 @@ class Handler(DockerHandler):
         body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
         if path.endswith("/containers/" + FIRST + "/exec"):
             cmd = json.loads(body)["Cmd"]
-            assert cmd[0] == "/usr/bin/find", cmd
+            assert is_agent_probe(cmd) or cmd[0] == "/usr/bin/find", cmd
             self.server.counter += 1
             exec_id = f"fixture-{self.server.counter}"
             self.server.execs[exec_id] = cmd
             self.reply(201, {"Id": exec_id})
         elif re.search(r"/exec/[^/]+/start$", path):
             assert path.split("/")[-2] in self.server.execs
+            if is_agent_probe(self.server.execs[path.split("/")[-2]]):
+                exec_output(self, b"codex\n")
+                return
             data = f"{1767229200 + self.server.revision}.0\t{len(self.server.contents())}\t{PATH}\n".encode()
             if self.server.multi:
                 data += f"{1767229100 + self.server.other_revision}.0\t{len(self.server.contents(OTHER_PATH))}\t{OTHER_PATH}\n".encode()
