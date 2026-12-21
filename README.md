@@ -58,6 +58,7 @@ Small fish in the Aquarium scene represent recorded subagents. A light pulse mar
 
 The **Inspector** shows the selected event’s overview, input, output, access and evidence.
 
+![Inspector showing a command and its recorded outcome](docs/images/inspector-full.png)
 ![Inspector showing a command and its recorded outcome](docs/images/inspector.png)
 
 Live updates depend on the agent writing session records. Scuba marks unavailable or partial sources where possible.
